@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.wrangler/
+.dev.vars
+*.log
+.DS_Store
+# Agent worktrees created by Claude Code sessions
+.claude/worktrees/

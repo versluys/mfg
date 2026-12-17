@@ -1,0 +1,11 @@
+{
+  "_comment": "Which paths each agent branch (agent/<role>/...) may write. The Lead may write anything. Eric is not checked. Human-readable version: CLAUDE.md.",
+  "roles": {
+    "lead": { "allow": ["*"] },
+    "sim": { "allow": ["src/sim/", "tests/sim/", "docs/sim-spec.md"] },
+    "designer": { "allow": ["src/data/", "docs/design/"] },
+    "ui": { "allow": ["src/ui/", "src/main.ts", "index.html"] },
+    "qa": { "allow": ["tests/truth/", "reports/", "scripts/qa/"] },
+    "art": { "allow": ["src/render/", "assets/"] }
+  }
+}
