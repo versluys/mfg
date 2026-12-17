@@ -1,0 +1,293 @@
+// The clock and the moves: create a game, apply moves, run the clock hour by hour. Owned by the Sim agent.
+import type { Lot } from '../shared/game';
+import { computeLoads, crewFactor, findBottleneck, queuedLots, routeLot, stationHoursAt, workStation, round } from './flow';
+import {
+  MOVES_ANY_TIME,
+  MOVES_IN_REVIEW,
+  MoveError,
+  TICKS_PER_WEEK,
+  type ClockPhase,
+  type SimMove,
+  type SimState,
+  type SimStation,
+  type StartingShop,
+  type Tick,
+} from './types';
+
+const clone = <T>(x: T): T => structuredClone(x);
+
+/** Week number, starting at 1, for a tick. Mirrors contract PR #15. */
+export const weekOf = (tick: Tick): number => Math.floor(tick / TICKS_PER_WEEK) + 1;
+export const dayOf = (tick: Tick): number => Math.floor(tick / 24);
+
+function validate(start: StartingShop): void {
+  const ids = new Set<string>();
+  for (const st of start.stations) {
+    if (ids.has(st.id)) throw new Error(`Duplicate station id ${st.id}`);
+    ids.add(st.id);
+    if (st.kind === 'outside' && !st.outside) throw new Error(`Outside station ${st.id} has no price and lead time`);
+    if (st.cycleHours !== undefined && st.cycleHours <= 0) throw new Error(`Batch station ${st.id} needs cycleHours above zero`);
+  }
+  const processes = new Set(start.stations.map(s => s.process));
+  for (const f of start.families) {
+    for (const step of f.route) {
+      if (!processes.has(step.process)) throw new Error(`Family ${f.id} needs process ${step.process}, which no station runs`);
+    }
+  }
+}
+
+/**
+ * A new game at tick 0 (Monday 00:00 of week 1), paused in week review so the player can release
+ * work and buy before the clock starts.
+ */
+export function createShop(start: StartingShop, seed: number): SimState {
+  validate(start);
+  const stations = clone(start.stations);
+  return {
+    tick: 0,
+    phase: 'week-review',
+    turn: 1,
+    day: 0,
+    seed,
+    cash: start.cash,
+    stations,
+    crew: Object.fromEntries(stations.filter(s => s.needsOperator).map(s => [s.id, start.crew[s.id] ?? 0])),
+    overheadPerTurn: start.overheadPerTurn ?? 0,
+    families: clone(start.families),
+    offers: clone(start.offers ?? []),
+    jobs: clone(start.jobs ?? []),
+    lots: [],
+    inspectionSampling: Object.fromEntries(stations.filter(s => s.kind === 'inspection').map(s => [s.id, 1])),
+    customers: clone(start.customers ?? []),
+    ledger: [],
+    receivables: [],
+    hiddenDefects: {},
+    hiddenEscapes: {},
+    lastFamily: Object.fromEntries(stations.map(s => [s.id, null])),
+    rngState: seed >>> 0,
+    moveLog: [],
+    flow: {
+      active: Object.fromEntries(stations.map(s => [s.id, null])),
+      outsideDue: {},
+      queuedAt: {},
+      weekWorked: {},
+      weekAvailable: {},
+      lastWorked: {},
+      lastAvailable: {},
+      events: [],
+      nextLot: 0,
+    },
+  };
+}
+
+/** The phase a move is accepted in. */
+export function movePhase(move: SimMove): 'any' | ClockPhase {
+  if ((MOVES_ANY_TIME as readonly string[]).includes(move.type)) return 'any';
+  if ((MOVES_IN_REVIEW as readonly string[]).includes(move.type)) return 'week-review';
+  throw new MoveError(`Unknown move ${(move as { type: string }).type}`);
+}
+
+/**
+ * Apply one move at the current tick and log it. Returns a new state; the input is not changed.
+ * Throws MoveError, with the reason in plain words, if the move is not legal now.
+ */
+export function applyMove(state: SimState, move: SimMove): SimState {
+  const need = movePhase(move);
+  if (need === 'week-review' && state.phase !== 'week-review') {
+    throw new MoveError(`"${move.type}" is only allowed in the week review; the clock is running.`);
+  }
+  const s = clone(state);
+  switch (move.type) {
+    case 'release':
+      release(s, move.job, move.lotSize);
+      break;
+    case 'set-sampling': {
+      const st = s.stations.find(x => x.id === move.station);
+      if (!st || st.kind !== 'inspection') throw new MoveError(`${move.station} is not an inspection station.`);
+      if (!(move.share >= 0 && move.share <= 1)) throw new MoveError('Sampling share must be between 0 and 1.');
+      s.inspectionSampling[st.id] = move.share;
+      break;
+    }
+    case 'reorder-queue':
+      reorder(s, move.station, move.lots);
+      break;
+    case 'buy-station':
+      buyStation(s, move.station);
+      break;
+    case 'hire-operator': {
+      // Wages are part of cash flow (issue #6); here the person only adds the station's base hours.
+      const st = s.stations.find(x => x.id === move.station);
+      if (!st) throw new MoveError(`No station ${move.station}.`);
+      if (!st.needsOperator) throw new MoveError(`${st.name} runs unattended; another person adds no hours there.`);
+      s.crew[st.id] = (s.crew[st.id] ?? 0) + 1;
+      s.flow.events.push(`Hired a person for ${st.name}: crew of ${s.crew[st.id]}, ${s.crew[st.id]! * st.hoursPerTurn} h a week.`);
+      break;
+    }
+    case 'quote':
+      throw new MoveError('Quoting is not built yet (issue #6).');
+    case 'end-turn':
+      s.phase = 'running';
+      s.flow.events = [];
+      break;
+  }
+  s.moveLog.push({ tick: s.tick, move: clone(move) });
+  return s;
+}
+
+function release(s: SimState, jobId: string, lotSize: number): void {
+  const job = s.jobs.find(j => j.id === jobId);
+  if (!job) throw new MoveError(`No job ${jobId}.`);
+  if (job.status !== 'won') throw new MoveError(`Job ${jobId} is ${job.status}; only a won job can be released.`);
+  if (!Number.isInteger(lotSize) || lotSize < 1) throw new MoveError('Lot size must be a whole number of at least 1.');
+  const fam = s.families.find(f => f.id === job.family);
+  if (!fam) throw new MoveError(`Job ${jobId} has unknown family ${job.family}.`);
+  // Material is paid when the job starts (design 4). Cash may go negative until issue #6 adds limits.
+  const material = fam.materialCostPerPart * job.quantity;
+  s.cash -= material;
+  s.ledger.push({ turn: s.turn, kind: 'material', amount: -material, job: job.id });
+  job.status = 'released';
+  for (let left = job.quantity; left > 0; left -= lotSize) {
+    s.flow.nextLot += 1;
+    const lot: Lot = { id: `L${s.flow.nextLot}`, job: job.id, step: 0, quantity: Math.min(lotSize, left), station: null, knownDefects: 0 };
+    s.lots.push(lot);
+    routeLot(s, lot);
+  }
+  s.flow.events.push(`Released ${job.id}: ${job.quantity} ${fam.name} parts in lots of ${lotSize}, material $${material}.`);
+}
+
+function reorder(s: SimState, stationId: string, order: string[]): void {
+  const queue = queuedLots(s, stationId);
+  const ids = queue.map(l => l.id);
+  if (order.length !== ids.length || !ids.every(id => order.includes(id))) {
+    throw new MoveError(`The new order must list exactly the lots waiting at ${stationId}: ${ids.join(', ') || 'none'}.`);
+  }
+  const slots = queue.map(l => s.lots.indexOf(l));
+  const byId = new Map(queue.map(l => [l.id, l]));
+  order.forEach((id, i) => {
+    s.lots[slots[i] as number] = byId.get(id) as Lot;
+  });
+}
+
+function buyStation(s: SimState, proto: SimStation): void {
+  if (!proto.process) throw new MoveError('A station needs a process.');
+  const station = clone(proto);
+  let id = station.id;
+  let n = 1;
+  while (s.stations.some(x => x.id === id)) id = `${station.id}-${++n}`;
+  if (n > 1) station.name = `${station.name} ${n}`;
+  station.id = id;
+  const price = station.purchasePrice ?? 0;
+  s.stations.push(station);
+  s.lastFamily[id] = null;
+  if (station.needsOperator) s.crew[id] = 0;
+  s.flow.active[id] = null;
+  s.cash -= price;
+  s.ledger.push({ turn: s.turn, kind: 'purchase', amount: -price, note: `Bought ${station.name}` });
+  s.flow.events.push(
+    `Bought ${station.name} (${id}) for $${price}.` + (crewFactor(s, station) > 0 ? '' : ' Nobody is assigned to run it.'),
+  );
+}
+
+/** One game hour: outside lots come back, every station works its share of the hour, then lots move on. */
+function tickOnce(s: SimState): void {
+  for (const lot of s.lots) {
+    const due = s.flow.outsideDue[lot.id];
+    if (due !== undefined && s.tick >= due) {
+      delete s.flow.outsideDue[lot.id];
+      s.flow.events.push(`${lot.id} came back from outside.`);
+      lot.step += 1;
+      routeLot(s, lot);
+    }
+  }
+  const done: Lot[] = [];
+  for (const st of s.stations) {
+    const avail = stationHoursAt(s, st, s.tick);
+    s.flow.weekAvailable[st.id] = (s.flow.weekAvailable[st.id] ?? 0) + avail;
+    if (avail <= 0) continue;
+    const worked = workStation(s, st, avail, done);
+    s.flow.weekWorked[st.id] = (s.flow.weekWorked[st.id] ?? 0) + worked;
+  }
+  s.tick += 1;
+  for (const lot of done) {
+    lot.step += 1;
+    routeLot(s, lot);
+  }
+  s.day = Math.floor(s.tick / 24);
+  if (s.tick % TICKS_PER_WEEK === 0) endWeek(s);
+}
+
+/** The week boundary: pay fixed station costs, roll the week's hours into utilization, pause for review. */
+function endWeek(s: SimState): void {
+  const week = s.turn;
+  const fixed = s.stations.reduce((n, st) => n + st.costPerTurn, 0);
+  if (fixed > 0) {
+    s.cash -= fixed;
+    s.ledger.push({ turn: week, kind: 'station', amount: -fixed, note: 'Station fixed costs' });
+  }
+  if (s.overheadPerTurn > 0) {
+    s.cash -= s.overheadPerTurn;
+    s.ledger.push({ turn: week, kind: 'station', amount: -s.overheadPerTurn, note: 'Overhead' });
+  }
+  s.flow.lastWorked = Object.fromEntries(s.stations.map(st => [st.id, round(s.flow.weekWorked[st.id] ?? 0)]));
+  s.flow.lastAvailable = Object.fromEntries(s.stations.map(st => [st.id, round(s.flow.weekAvailable[st.id] ?? 0)]));
+  s.flow.weekWorked = {};
+  s.flow.weekAvailable = {};
+  const loads = computeLoads(s);
+  for (const st of s.stations) {
+    if (st.kind === 'outside') continue;
+    const l = loads.find(x => x.station === st.id);
+    const avail = s.flow.lastAvailable[st.id] ?? 0;
+    s.flow.events.push(
+      `Week ${week}: ${st.name} worked ${(s.flow.lastWorked[st.id] ?? 0).toFixed(1)} of ${avail.toFixed(1)} h, ${(l?.queueHours ?? 0).toFixed(1)} h of work waiting.`,
+    );
+  }
+  if (fixed + s.overheadPerTurn > 0) s.flow.events.push(`Week ${week}: fixed costs $${fixed + s.overheadPerTurn} (stations $${fixed}, overhead $${s.overheadPerTurn}).`);
+  const b = findBottleneck(s);
+  if (b) s.flow.events.push(`Week ${week}: most work waiting relative to capacity at ${s.stations.find(x => x.id === b)?.name}.`);
+  s.turn = weekOf(s.tick);
+  s.phase = 'week-review';
+}
+
+/**
+ * Run the clock for up to `hours` game hours, one tick per hour. Stops early, paused in week review,
+ * at the next week boundary. Does nothing while paused. Stepping 5 then 3 hours gives exactly the
+ * same state as stepping 8, so the UI's clock speed never changes the game.
+ */
+export function step(state: SimState, hours: number): SimState {
+  if (state.phase !== 'running' || hours <= 0) return state;
+  const s = clone(state);
+  for (let i = 0; i < Math.floor(hours) && s.phase === 'running'; i++) tickOnce(s);
+  return s;
+}
+
+/** Run until the next week review. */
+export function runToReview(state: SimState): SimState {
+  return step(state, TICKS_PER_WEEK);
+}
+
+/**
+ * Rebuild a game from its start, seed and move log, then run the clock to `untilTick`. Gives the same
+ * state as the original game whatever speed the clock ran at.
+ */
+export function replay(
+  start: StartingShop,
+  seed: number,
+  moveLog: { tick: Tick; move: SimMove }[],
+  untilTick?: Tick,
+): SimState {
+  let s = createShop(start, seed);
+  const runTo = (t: Tick): void => {
+    while (s.tick < t) {
+      if (s.phase !== 'running') throw new Error(`Replay log is paused at tick ${s.tick} but the next move is at ${t}.`);
+      s = step(s, t - s.tick);
+    }
+  };
+  for (const entry of moveLog) {
+    runTo(entry.tick);
+    s = applyMove(s, entry.move);
+  }
+  if (untilTick !== undefined) {
+    while (s.tick < untilTick && s.phase === 'running') s = step(s, untilTick - s.tick);
+  }
+  return s;
+}
