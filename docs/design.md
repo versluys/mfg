@@ -87,6 +87,15 @@ The region is everything within a 60-minute drive. A step with no source in the 
 
 An outside shop's capability is claimed, assessed (after an audit that costs time and money) or validated (after a passed first article that used it). A first article freezes the route, including its outside shops. Changing a shop on a qualified route means requalifying.
 
+## 5.6 Working assumptions (Eric, Dec 17: no real-world examples, use assumptions)
+
+These are modeling choices, not observations from a real shop. Each is open to change if play shows it teaches something false.
+
+1. **The bottleneck mechanism.** The printer runs unattended around the clock; every post-processing step runs on one 40-hour shift. That ratio, not a script, is what makes post-processing the bottleneck in Option A.
+2. **Labor is per station.** Each person is the capacity of one station (bench 40 h, mill 40 h, inspection 40 h). People do not move to where work piles up. Shared labor is a later contract change if play calls for it.
+3. **Defect rates rise with load and changeovers**, from invented base rates. No published source gives these for the starting cast.
+4. **Cost-share sources do not prove time-share.** Published figures put post-processing at roughly a quarter to two fifths of metal printed part cost. The game's time ratios are invented to fit that, not derived from it.
+
 ## 6. Data model
 
 The typed contract lives in `src/shared/game.ts`. The Lead extends it for each phase in its own PR before dependent work starts.
