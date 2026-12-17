@@ -6,7 +6,7 @@ Owned by the Lead. Eric decides anything marked **Eric**. Everything else is a w
 
 A single-player, turn-based shop and supplier-network simulation that Eric plays at `mfg.versluys.us` to understand how a manufacturing shop and the shops around it behave. The player grows a one-machine shop into a supplier other shops depend on. Understanding comes from living with consequences, so cause and effect must be true before anything is pretty.
 
-**Eric, Dec 17:** shop flow first, then network dynamics. Process windows (tuning machine parameters against a hidden good region) are out.
+**Eric, Dec 17:** shop flow first, then network dynamics. Process windows (tuning machine parameters against a hidden good region) are out. In a real additive shop, post-processing is usually the bottleneck, not the printer; the starting shop must reproduce that from its numbers.
 
 ## 2. Truths the game keeps
 
