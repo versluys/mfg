@@ -1,0 +1,105 @@
+// Designer checks on Option A: labels, structure and the ratios the cast is meant to teach.
+// These test the numbers, not the rules. Sim's queueing, yield and cash rules are tested elsewhere.
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import { optionA } from './index';
+
+const shop = optionA;
+const stationFor = (process: string) => shop.stations.find((s) => s.process === process);
+
+/** Average weekly demand in parts per family, from the customer cadences. */
+function weeklyDemand(): Record<string, number> {
+  const d: Record<string, number> = {};
+  for (const p of shop.customerProfiles) d[p.family] = (d[p.family] ?? 0) + p.quantity / p.everyTurns;
+  return d;
+}
+
+/** Hours per week each station needs for a given weekly demand, excluding family-change setups. */
+function stationHours(demand: Record<string, number>): Record<string, number> {
+  const h: Record<string, number> = {};
+  for (const f of shop.families) {
+    const qty = demand[f.id] ?? 0;
+    for (const step of f.route) {
+      const st = stationFor(step.process)!;
+      const perPart =
+        st.cycleHours !== undefined ? st.cycleHours / (step.partsPerLoad ?? st.batchSize) : step.hoursPerPart;
+      h[st.id] = (h[st.id] ?? 0) + qty * perPart;
+    }
+  }
+  return h;
+}
+
+const utilization = (hours: Record<string, number>) =>
+  Object.fromEntries(shop.stations.map((s) => [s.id, (hours[s.id] ?? 0) / s.hoursPerTurn]));
+
+describe('Option A data', () => {
+  it('labels every number as tuning or sourced', () => {
+    for (const file of ['option-a.ts']) {
+      const src = readFileSync(fileURLToPath(new URL(file, import.meta.url)), 'utf8');
+      src.split('\n').forEach((line, i) => {
+        // Strip string literals (names like '3-axis mill' or '316L'), then comments.
+        const code = (line.replace(/'[^']*'/g, "''").split('//')[0] ?? '');
+        if (/^\s*(\/\*|\*)/.test(line)) return; // block comment prose
+        if (/\b\d[\d_]*(\.\d+)?\b/.test(code)) {
+          expect(line, `${file}:${i + 1} has an unlabeled number`).toMatch(/\/\/ .*\b(tuning|sourced)\b/);
+        }
+      });
+    }
+  });
+
+  it('gives every route step a station and valid indices', () => {
+    for (const f of shop.families) {
+      f.route.forEach((step) => {
+        const st = stationFor(step.process);
+        expect(st, `${f.id}: no station runs ${step.process}`).toBeDefined();
+        if (step.onDefect === 'rework') {
+          expect(step.reworkToStep).toBeGreaterThanOrEqual(0);
+          expect(step.reworkToStep).toBeLessThan(f.route.length);
+        }
+        if (st!.kind === 'inspection') expect(step.catchRate).toBeGreaterThan(0);
+        if (st!.cycleHours !== undefined) expect(step.partsPerLoad).toBe(f.partsPerPlate);
+        expect(step.baseDefectRate).toBeGreaterThanOrEqual(0);
+        expect(step.baseDefectRate).toBeLessThan(1);
+      });
+    }
+    for (const c of shop.crew) expect(shop.stations.some((s) => s.id === c.station)).toBe(true);
+    for (const p of shop.customerProfiles) {
+      expect(shop.families.some((f) => f.id === p.family)).toBe(true);
+      expect(shop.customers.some((c) => c.id === p.customer)).toBe(true);
+    }
+  });
+
+  it('opening book: the bench, a people station, is the busiest station and the printer is about half full', () => {
+    const u = utilization(stationHours(weeklyDemand()));
+    const busiest = Object.entries(u).sort((a, b) => b[1] - a[1])[0]![0];
+    expect(busiest).toBe('bench');
+    expect(u.printer).toBeGreaterThan(0.45);
+    expect(u.printer).toBeLessThan(0.6);
+    expect(u.bench).toBeGreaterThan(0.75);
+    expect(u.bench).toBeLessThan(1);
+  });
+
+  it('full printer, even mix: every people station is over capacity before the printer is', () => {
+    const perPartPrint = shop.families.map((f) => f.route[0]!.hoursPerPart);
+    const each = stationFor('print')!.hoursPerTurn / perPartPrint.reduce((a, b) => a + b, 0);
+    const u = utilization(stationHours(Object.fromEntries(shop.families.map((f) => [f.id, each]))));
+    for (const s of shop.stations.filter((s) => s.needsOperator)) expect(u[s.id]).toBeGreaterThan(1);
+    expect(u.furnace).toBeLessThan(1);
+  });
+
+  it('opening book clears fixed costs and material, but the cash cushion is thin before net-30 receipts', () => {
+    const d = weeklyDemand();
+    let revenue = 0;
+    let material = 0;
+    for (const p of shop.customerProfiles) revenue += (p.quantity / p.everyTurns) * p.maxPricePerPart;
+    for (const f of shop.families) material += (d[f.id] ?? 0) * f.materialCostPerPart;
+    const fixed =
+      shop.overheadPerTurn +
+      shop.stations.reduce((a, s) => a + s.costPerTurn, 0) +
+      shop.crew.reduce((a, c) => a + c.wagePerTurn, 0);
+    expect(revenue - material - fixed).toBeGreaterThan(0);
+    // Weeks of fixed burn the starting cash covers: under 10, while the first receipt comes near week 7.
+    expect(shop.startingCash / (fixed + material)).toBeLessThan(10);
+  });
+});
