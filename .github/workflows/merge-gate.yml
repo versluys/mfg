@@ -1,0 +1,57 @@
+name: merge-gate
+
+# Labels each PR needs-eric or ci-only from the paths it touches (.github/merge-gate.json).
+# needs-eric PRs stay red until Eric adds eric-approved. New commits remove eric-approved.
+# Budget: no history, no npm install, a sparse checkout of two paths, and on label events the job
+# runs only when the label is eric-approved (a skipped job costs no minutes).
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: merge-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  merge-gate:
+    if: ${{ (github.event.action != 'labeled' && github.event.action != 'unlabeled') || github.event.label.name == 'eric-approved' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR: ${{ github.event.pull_request.number }}
+      R: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+          sparse-checkout: |
+            .github/merge-gate.json
+            scripts/ci
+          sparse-checkout-cone-mode: false
+      - name: Classify
+        id: cls
+        run: |
+          export CHANGED_FILES="$(gh api "repos/$R/pulls/$PR/files" --paginate --jq '.[].filename')"
+          echo "class=$(node scripts/ci/gate.mjs)" >> "$GITHUB_OUTPUT"
+      - name: Apply label
+        run: |
+          C="${{ steps.cls.outputs.class }}"
+          OTHER=$([ "$C" = needs-eric ] && echo ci-only || echo needs-eric)
+          gh api -X POST "repos/$R/issues/$PR/labels" -f "labels[]=$C" >/dev/null
+          gh api -X DELETE "repos/$R/issues/$PR/labels/$OTHER" >/dev/null 2>&1 || true
+      - name: Drop stale approval on new commits
+        if: github.event.action == 'synchronize'
+        run: gh api -X DELETE "repos/$R/issues/$PR/labels/eric-approved" >/dev/null 2>&1 || true
+      - name: Check approval
+        run: |
+          C="${{ steps.cls.outputs.class }}"
+          if [ "$C" = ci-only ]; then echo "ci-only: no approval needed."; exit 0; fi
+          if gh api "repos/$R/issues/$PR/labels" --jq '.[].name' | grep -qx eric-approved; then echo "Eric approved."; exit 0; fi
+          echo "::error::This PR changes the game's rules, numbers or screens. Eric must check the preview and add the eric-approved label."
+          exit 1
