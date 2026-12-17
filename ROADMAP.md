@@ -14,14 +14,14 @@ Owned by the Lead. Phases run in order. Only the active phase gets issues. Desig
 The player's own shop as a flow of material (design section 4). Played in plain 2D.
 
 - Contract first: stations, routes, work in progress, jobs, cash ledger in `src/shared/game.ts` (Lead).
-- Turn engine with one turn per week; seeded and replayable (Sim).
+- Continuous clock in one-hour ticks with a week review every 168 ticks; seeded and replayable from the move log (Sim). Eric, Dec 17: Mini Metro style.
 - Stations with capacity, setup and queues; the bottleneck emerges and moves (Sim).
 - Yield as a flow: scrap, rework loops, escapes; inspection with finite capacity and a position on the route (Sim).
 - Cash: material up front, net-30 receipts, weekly costs (Sim).
 - Scripted customers and a starting cast: printer, part removal, support removal and finishing, heat treat, machining, inspection (Designer, options first). **Eric, Dec 17: post-processing is usually the bottleneck**, so the starting cast must make that emerge from the numbers, not from a script.
-- Screens: factory floor with queues and the bottleneck, quote desk with cost buildup and cash timeline, turn summary that says what happened and why (UI).
+- Screens: live factory floor with parts flowing, pause and speed controls, queues and the bottleneck; week review panel; quote desk with cost buildup and cash timeline, turn summary that says what happened and why (UI).
 - Truth tests for design section 2, items 1, 2, 3, 5, 7 and 8 (QA).
-- Exit: Eric plays 20 turns and can say from play where his bottleneck was, why it moved, and why he ran short of cash while profitable.
+- Exit: Eric plays 20 game weeks and can say from play where his bottleneck was, why it moved, and why he ran short of cash while profitable.
 
 ## Phase 2: Network dynamics
 
