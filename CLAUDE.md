@@ -2,7 +2,7 @@
 
 ## The goal
 
-A shop and supplier-network simulation Eric plays at `mfg.versluys.us` to understand manufacturing and network dynamics by living with their consequences. The player grows a one-machine shop into a supplier inside a region of AI-run shops. Single player, turn based, one turn is one week.
+A shop and supplier-network simulation Eric plays at `mfg.versluys.us` to understand manufacturing and network dynamics by living with their consequences. The player grows a one-machine shop into a supplier inside a region of AI-run shops. Single player. A continuous clock with parts flowing, adjustable while it runs, and a pause at the end of every game week for quoting and upgrades (Eric, Dec 17: like Mini Metro).
 
 The design is `docs/design.md`. Read it before any design work. Items marked **Eric** change only with his agreement; everything else may be challenged in an issue.
 
@@ -48,6 +48,7 @@ The game is a headless, deterministic simulation with screens on top.
 
 - `src/shared/game.ts` is the contract: the typed data model (stations, routes, jobs, cash in Phase 1; shops, capabilities, requests, quotes, orders, delivery records in Phase 2) and the moves a seat can make. Sim and UI both import types from here.
 - `src/sim/` never imports from `src/ui/` or `src/render/`, and never touches the DOM. It reads numbers from `src/data/`. The Designer decides the numbers, Sim decides the rules.
+- The sim advances in fixed ticks of one game hour. The UI only chooses how fast to call it. Moves are logged with their tick.
 - Every random draw uses the seeded RNG in `src/sim/rng.ts`. Same seed and same moves give the same game, so any game Eric plays can be replayed exactly from its seed and move log.
 - The player and the AI shops use the same board and the same moves (design section 5.3). No player-only shortcuts in the sim.
 - The player never sees an AI shop's live queue. Current load comes only from answering a process request (design section 5.3).

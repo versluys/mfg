@@ -4,9 +4,11 @@ Owned by the Lead. Eric decides anything marked **Eric**. Everything else is a w
 
 ## 1. Purpose
 
-A single-player, turn-based shop and supplier-network simulation that Eric plays at `mfg.versluys.us` to understand how a manufacturing shop and the shops around it behave. The player grows a one-machine shop into a supplier other shops depend on. Understanding comes from living with consequences, so cause and effect must be true before anything is pretty.
+A single-player shop and supplier-network simulation that Eric plays at `mfg.versluys.us` to understand how a manufacturing shop and the shops around it behave. The player grows a one-machine shop into a supplier other shops depend on. Understanding comes from living with consequences, so cause and effect must be true before anything is pretty.
 
-**Eric, Dec 17:** shop flow first, then network dynamics. Process windows (tuning machine parameters against a hidden good region) are out. In a real additive shop, post-processing is usually the bottleneck, not the printer; the starting shop must reproduce that from its numbers.
+**Eric, Dec 17:** shop flow first, then network dynamics. Process windows (tuning machine parameters against a hidden good region) are out.
+
+**Eric, Dec 17: the clock.** The game plays like Mini Metro. A continuous clock runs and parts visibly flow between stations. The player can pause, change speed and adjust while it runs: release work, change inspection sampling, reorder queues. At the end of each game week the clock stops for a week review: what happened, new job offers to quote, and upgrades to buy. Weekly decisions (quoting, equipment, hiring) happen only at the review. In a real additive shop, post-processing is usually the bottleneck, not the printer; the starting shop must reproduce that from its numbers.
 
 ## 2. Truths the game keeps
 
@@ -46,7 +48,7 @@ The shop sits in a region of AI-run shops. The player is one seat among many.
 
 ### 5.1 Board and turn
 
-One board carries buyer requests for quote (a whole part) and process requests (one step of a route). Any shop can post a process request; the buyer posts the rest. One turn is one week. Every request closes on a stated turn, and answers arrive the turn after a request is posted. Each turn the player reads the board, keeps the steps they can run, posts process requests for the gaps, bids, and can sell spare hours to other shops.
+Requests close at a stated week review. One board carries buyer requests for quote (a whole part) and process requests (one step of a route). Any shop can post a process request; the buyer posts the rest. Every request closes at a stated week review, and answers arrive the turn after a request is posted. Each turn the player reads the board, keeps the steps they can run, posts process requests for the gaps, bids, and can sell spare hours to other shops.
 
 ### 5.2 Award rule
 
@@ -104,7 +106,7 @@ The typed contract lives in `src/shared/game.ts`. The Lead extends it for each p
 
 | Parameter | Start |
 | --- | --- |
-| Turn length | 1 week |
+| Clock | 1 tick = 1 game hour; week review every 168 ticks |
 | Request open time | 2 turns |
 | Answer delay | 1 turn |
 | Delivery score window | last 10 jobs |
