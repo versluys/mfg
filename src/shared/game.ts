@@ -42,8 +42,11 @@ export interface Station {
   process: ProcessId;
   /** Hours the station can work per turn (one week). Zero for outside processes. */
   hoursPerTurn: number;
-  /** Hours lost when the station switches to a different part family. */
+  /** Hours lost on a changeover. */
   setupHours: number;
+  /** What counts as a changeover: a new part family, or only a new material (a powder change on a printer).
+   *  Defaults to 'family'. */
+  setupOn?: 'family' | 'material';
   /** Parts processed together in one cycle. 1 means one at a time; a furnace loads many. */
   batchSize: number;
   /** Hours per cycle for batch stations, where cycle time does not depend on how full the batch is. */
@@ -63,6 +66,8 @@ export type DefectOutcome = 'scrap' | 'rework';
 
 export interface RouteStep {
   process: ProcessId;
+  /** Name shown on screen, for example "Support removal". Several steps may share one process (and one station). */
+  label?: string;
   /** Hours of station time per part, excluding setup. Ignored for batch stations, which use cycleHours. */
   hoursPerPart: number;
   /** Chance a part comes out of this step defective at light load with no recent setup, 0 to 1.
@@ -73,11 +78,17 @@ export interface RouteStep {
   reworkToStep?: number;
   /** A part cannot ship until every required step is done (truth 1). Inspection steps may be optional. */
   required: boolean;
+  /** Inspection steps only: share of defective parts an inspection finds, 0 to 1, always below 1 (truth 3). */
+  catchRate?: number;
+  /** Batch steps only: parts of this family in one load (a furnace load is one build plate). */
+  partsPerLoad?: number;
 }
 
 export interface PartFamily {
   id: FamilyId;
   name: string;
+  /** Material, for example an alloy. A station with setupOn 'material' pays setup only when this changes. */
+  material?: string;
   /** Material bought when a job is released, per part. */
   materialCostPerPart: Usd;
   route: RouteStep[];
@@ -181,7 +192,10 @@ export interface ShopView {
   seed: number;
   cash: Usd;
   stations: Station[];
-  operators: number;
+  /** People assigned to each station. Each person adds the station's base hours (labor is per station, design 5.6). */
+  crew: Record<StationId, number>;
+  /** Fixed cost per week not tied to a station (rent, insurance, software). */
+  overheadPerTurn: Usd;
   families: PartFamily[];
   offers: Omit<JobOffer, 'maxPricePerPart'>[];
   jobs: Job[];
@@ -223,7 +237,7 @@ export type ShopMove =
   | { type: 'set-sampling'; station: StationId; share: number }
   | { type: 'reorder-queue'; station: StationId; lots: LotId[] }
   | { type: 'buy-station'; station: Station }
-  | { type: 'hire-operator' }
+  | { type: 'hire-operator'; station: StationId }
   | { type: 'end-turn' };
 
 // ===== Phase 2: the network (design section 5) =====
