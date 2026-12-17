@@ -7,6 +7,10 @@
 export type Turn = number;
 /** A whole number of days since the game started. Delay costs and promise dates are in days (design 5.2). */
 export type Day = number;
+/** Game hours since the start. The sim advances one tick per game hour; a week is 168 ticks. */
+export type Tick = number;
+/** Ticks in one game week. The clock pauses for a week review at each multiple of this. */
+export const TICKS_PER_WEEK = 168;
 /** US dollars. */
 export type Usd = number;
 
@@ -50,7 +54,7 @@ export interface Station {
   purchasePrice?: Usd;
   /** Fixed cost per turn whether or not it runs (lease, power, maintenance). */
   costPerTurn: Usd;
-  /** Outside processes only: price per part and turns until the lot comes back. */
+  /** Outside processes only: price per part and weeks until the lot comes back (the sim counts it in ticks). */
   outside?: { pricePerPart: Usd; leadTurns: number };
 }
 
@@ -154,10 +158,24 @@ export interface StationLoad {
 }
 
 /**
+ * The clock runs continuously (Eric, Dec 17: Mini Metro style). At the end of each week the sim stops
+ * itself in 'week-review' so the player can quote and buy upgrades; 'running' resumes it.
+ */
+export type ClockPhase = 'running' | 'week-review';
+
+/** Which moves are accepted in which phase. Moves outside their phase are rejected by the sim. */
+export const MOVES_ANY_TIME = ['release', 'set-sampling', 'reorder-queue'] as const;
+export const MOVES_IN_REVIEW = ['quote', 'buy-station', 'hire-operator', 'end-turn'] as const;
+
+/**
  * What the player can see. Built by the sim from ShopState. It never contains hidden defects or a
  * customer's maximum price, so the UI cannot show what the shop does not know.
  */
 export interface ShopView {
+  /** Current game hour. */
+  tick: Tick;
+  phase: ClockPhase;
+  /** Week number, starting at 1. */
   turn: Turn;
   day: Day;
   seed: number;
@@ -194,10 +212,11 @@ export interface ShopState extends Omit<ShopView, 'offers' | 'loads' | 'bottlene
   lastFamily: Record<StationId, FamilyId | null>;
   /** Internal state of the seeded RNG. */
   rngState: number;
-  moveLog: { turn: Turn; move: ShopMove }[];
+  /** Every applied move with the tick it was applied at, so replay does not depend on how fast the UI ran the clock. */
+  moveLog: { tick: Tick; move: ShopMove }[];
 }
 
-/** Moves the player can make in Phase 1. */
+/** Moves the player can make in Phase 1. 'end-turn' ends a week review and resumes the clock. */
 export type ShopMove =
   | { type: 'quote'; offer: JobId; pricePerPart: Usd; promiseDay: Day }
   | { type: 'release'; job: JobId; lotSize: number }
