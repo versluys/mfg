@@ -1,0 +1,194 @@
+// The week review: the clock stops at the end of each week. Three tabs: what happened (numbers, no
+// advice), the quote desk (cost buildup from the shop's own hours, yield and queues, with the cash
+// timing of the job), and upgrades. Continue resumes the clock.
+import type { LedgerKind, ShopMove, Station } from '../shared/game';
+import { cashTimeline } from './cash-timeline';
+import { annotate, h, num, pct, term, usd } from './dom';
+import { estimateQuote } from './quote-math';
+import type { LiveView } from './source';
+
+type Submit = (m: ShopMove) => void;
+export type ReviewTab = 'summary' | 'quote' | 'upgrades';
+
+export interface ReviewState {
+  tab: ReviewTab;
+  offer: string | null;
+  price: string;
+  promise: string;
+}
+
+const KIND_LABEL: Record<LedgerKind, string> = {
+  material: 'Material', station: 'Stations and rent', labor: 'Labor', outside: 'Outside processes',
+  receipt: 'Customer payments', purchase: 'Equipment bought', hire: 'Hiring',
+};
+
+export function review(view: LiveView, rs: ReviewState, submit: Submit, onContinue: () => void, rerender: () => void): HTMLElement {
+  const tabs: [ReviewTab, string, string][] = [['summary', 'What happened', 's'], ['quote', 'Quote desk', 'q'], ['upgrades', 'Upgrades', 'u']];
+  const tabBar = h('div', { class: 'tabs', role: 'tablist' }, tabs.map(([id, label, key]) =>
+    h('button', {
+      type: 'button', role: 'tab', 'aria-selected': rs.tab === id ? 'true' : 'false', class: rs.tab === id ? 'tab on' : 'tab',
+      title: `${label} (${key.toUpperCase()})`, onclick: () => { rs.tab = id; rerender(); },
+    }, label, h('kbd', {}, key.toUpperCase()))));
+
+  const body = rs.tab === 'summary' ? summary(view) : rs.tab === 'quote' ? quoteDesk(view, rs, submit, rerender) : upgrades(view, submit);
+  return h('div', { class: 'review', role: 'dialog', 'aria-modal': 'true', 'aria-label': `End of week ${view.turn}` },
+    h('header', {},
+      h('h1', {}, `End of week ${view.turn}`),
+      h('span', { class: 'muted' }, `Day ${view.day}. Cash ${usd(view.cash)}.`),
+      tabBar,
+      h('button', { type: 'button', class: 'primary', id: 'continue', title: 'Resume the clock (Enter)', onclick: onContinue }, 'Continue', h('kbd', {}, 'Enter'))),
+    h('div', { class: 'reviewbody' }, body));
+}
+
+function summary(view: LiveView): HTMLElement {
+  const last = view.turn - 1;
+  const byKind = new Map<LedgerKind, number>();
+  for (const e of view.ledger.filter(x => x.turn === last)) byKind.set(e.kind, (byKind.get(e.kind) ?? 0) + e.amount);
+  const net = [...byKind.values()].reduce((a, b) => a + b, 0);
+  return h('div', { class: 'cols' },
+    h('section', { class: 'col' },
+      h('h2', {}, 'What happened'),
+      h('ul', { class: 'events' }, view.lastTurnEvents.map(e => h('li', {}, annotate(e))))),
+    h('section', { class: 'col' },
+      h('h2', {}, 'Stations last week'),
+      h('table', { class: 'tbl' },
+        h('thead', {}, h('tr', {}, h('th', {}, 'Station'), h('th', { class: 'num' }, 'Worked'), h('th', { class: 'num' }, 'Busy'), h('th', { class: 'num' }, 'Queue now'), h('th', { class: 'num' }, 'Weeks of work'))),
+        h('tbody', {}, view.stations.map(st => {
+          const l = view.loads.find(x => x.station === st.id);
+          const weeks = st.hoursPerTurn ? (l?.queueHours ?? 0) / st.hoursPerTurn : 0;
+          return h('tr', { class: view.bottleneck === st.id ? 'bn' : '' },
+            h('td', {}, annotate(st.name), view.bottleneck === st.id ? h('span', { class: 'pill', title: 'Largest queue relative to its weekly hours' }, 'Bottleneck') : null),
+            h('td', { class: 'num' }, `${num((l?.utilization ?? 0) * st.hoursPerTurn)} of ${st.hoursPerTurn} h`),
+            h('td', { class: 'num' }, pct(l?.utilization ?? 0)),
+            h('td', { class: 'num' }, `${num(l?.queueHours ?? 0)} h`),
+            h('td', { class: `num${weeks > 1 ? ' over' : ''}` }, num(weeks, 2)));
+        }))),
+      h('h2', {}, `Cash in week ${view.turn}`),
+      h('table', { class: 'tbl narrow' },
+        h('tbody', {},
+          [...byKind.entries()].map(([k, v]) => h('tr', {}, h('td', {}, KIND_LABEL[k]), h('td', { class: 'num' }, usd(v)))),
+          h('tr', { class: 'total' }, h('td', {}, 'Net'), h('td', { class: 'num' }, usd(net))),
+          h('tr', {}, h('td', {}, 'Owed to the shop'), h('td', { class: 'num' }, usd(view.receivables.reduce((a, r) => a + r.amount, 0)))))),
+      h('h2', {}, 'Customers'),
+      h('table', { class: 'tbl narrow' }, h('tbody', {}, view.customers.map(c =>
+        h('tr', {}, h('td', {}, c.name), h('td', { class: 'num', title: 'Share of recent deliveries on time with no reported escapes' }, `delivery score ${pct(c.deliveryScore)}`)))))));
+}
+
+function quoteDesk(view: LiveView, rs: ReviewState, submit: Submit, rerender: () => void): HTMLElement {
+  if (!rs.offer || !view.offers.some(o => o.id === rs.offer)) rs.offer = view.offers[0]?.id ?? null;
+  const offer = view.offers.find(o => o.id === rs.offer);
+  const list = h('div', { class: 'offers', role: 'listbox', 'aria-label': 'Job offers' }, view.offers.length ? view.offers.map(o => {
+    const fam = view.families.find(f => f.id === o.family);
+    const cust = view.customers.find(c => c.id === o.customer);
+    return h('button', {
+      type: 'button', role: 'option', 'aria-selected': o.id === rs.offer ? 'true' : 'false', class: o.id === rs.offer ? 'offer on' : 'offer',
+      onclick: () => { rs.offer = o.id; rs.price = ''; rs.promise = ''; rerender(); },
+    },
+    h('strong', {}, `${o.quantity} ${fam?.name.toLowerCase() ?? o.family}`), h('br'),
+    h('span', { class: 'small' }, cust?.name ?? o.customer), h('br'),
+    h('span', { class: 'small muted' }, `needed day ${o.needDay}, closes end of week ${o.expiresTurn + 1}`));
+  }) : h('p', { class: 'muted' }, 'No open offers this week.'));
+
+  if (!offer) return h('div', { class: 'quote' }, list, h('div', {}), h('div', { class: 'span' }, cashTimeline(view, 1090, 200)));
+  const est = estimateQuote(view, offer.family, offer.quantity);
+  if (!est) return h('div', { class: 'quote' }, list);
+
+  const table = h('table', { class: 'tbl buildup' },
+    h('thead', {}, h('tr', {},
+      h('th', {}, 'Step'), h('th', {}, 'Station'), h('th', { class: 'num', title: 'Expected parts reaching this step after earlier scrap' }, 'Parts in'),
+      h('th', { class: 'num' }, 'Hours'), h('th', { class: 'num', title: 'Weekly cost divided by weekly hours' }, '$ per h'), h('th', { class: 'num' }, 'Cost'),
+      h('th', { class: 'num', title: 'Days behind today\u2019s queue at this station' }, 'Wait d'), h('th', { class: 'num', title: 'Days of this station\u2019s hours the job uses' }, 'Work d'),
+      h('th', { class: 'num', title: 'Defect rate at light load with no recent setup. The sim raises it with load and changeovers.' }, 'Base defect'))),
+    h('tbody', {}, est.steps.map(st => h('tr', { class: view.bottleneck === st.station?.id ? 'bn' : '' },
+      h('td', {}, `${st.index + 1}. ${st.step.process}`),
+      h('td', {}, st.station ? annotate(st.station.name) : 'none'),
+      h('td', { class: 'num' }, num(st.partsIn)),
+      h('td', { class: 'num' }, num(st.hours + st.reworkHours), st.reworkHours ? h('span', { class: 'small muted', title: 'Includes expected rework hours' }, ` (${num(st.reworkHours)} rework)`) : null),
+      h('td', { class: 'num' }, usd(st.rate)),
+      h('td', { class: 'num' }, usd(st.cost)),
+      h('td', { class: `num${st.waitDays > 7 ? ' over' : ''}` }, num(st.waitDays)),
+      h('td', { class: 'num' }, num(st.workDays + st.outsideDays)),
+      h('td', { class: 'num' }, st.step.baseDefectRate ? `${pct(st.step.baseDefectRate)} ${st.step.onDefect}` : '')))),
+    h('tfoot', {},
+      h('tr', {}, h('td', { colspan: 5 }, `Material: ${est.startQty} parts started for ${est.quantity} good (expected yield ${pct(est.yieldShare)}) at ${usd(est.family.materialCostPerPart)}`), h('td', { class: 'num' }, usd(est.materialCost)), h('td', { colspan: 3 })),
+      h('tr', { class: 'total' }, h('td', { colspan: 5 }, 'Total cost'), h('td', { class: 'num' }, usd(est.totalCost)),
+        h('td', { colspan: 3, class: 'num' }, `${usd(est.costPerGoodPart)} per good part`)),
+      h('tr', {}, h('td', { colspan: 9 }, `Estimated ship day if released today: day ${est.shipDay} (needed day ${offer.needDay}). Waits use today\u2019s queues.`))));
+
+  const result = h('div', { class: 'result' });
+  const priceIn = h('input', { type: 'number', min: 0, step: 1, value: rs.price, id: 'qprice', 'aria-label': 'Price per part in dollars' });
+  const promiseIn = h('input', { type: 'number', min: view.day, step: 1, value: rs.promise, id: 'qpromise', 'aria-label': 'Promise day' });
+  const send = h('button', { type: 'button', class: 'primary', disabled: true }, 'Send quote');
+  const timelineBox = h('div', { class: 'span' });
+
+  const refresh = () => {
+    rs.price = priceIn.value; rs.promise = promiseIn.value;
+    const price = Number(priceIn.value), promise = Number(promiseIn.value);
+    const ok = priceIn.value !== '' && promiseIn.value !== '' && price > 0 && promise >= view.day;
+    send.disabled = !ok;
+    result.replaceChildren();
+    if (priceIn.value !== '' && price > 0) {
+      const revenue = price * offer.quantity, margin = revenue - est.totalCost;
+      result.append(h('p', {}, `Revenue ${usd(revenue)}. Margin ${usd(margin)} (${est.totalCost > 0 ? Math.round((margin / revenue) * 100) : 0}% of price).`));
+    }
+    if (promiseIn.value !== '') {
+      const vsNeed = promise - offer.needDay, vsShip = promise - est.shipDay;
+      result.append(h('p', {}, `Promise day ${promise}: ${dayDiff(vsNeed)} the need date, ${dayDiff(vsShip)} the estimated ship day.`));
+    }
+    const overlay = ok ? { label: 'This job if won', outNow: est.materialCost, inAmount: price * offer.quantity, inDay: promise + 30 } : undefined;
+    timelineBox.replaceChildren(cashTimeline(view, 1090, 200, overlay));
+  };
+  priceIn.addEventListener('input', refresh);
+  promiseIn.addEventListener('input', refresh);
+  send.addEventListener('click', () => {
+    submit({ type: 'quote', offer: offer.id, pricePerPart: Number(priceIn.value), promiseDay: Number(promiseIn.value) });
+    rs.price = ''; rs.promise = ''; rs.offer = null;
+    rerender();
+  });
+  refresh();
+
+  return h('div', { class: 'quote' },
+    list,
+    h('div', {},
+      table,
+      h('div', { class: 'quoteform' },
+        h('label', {}, 'Price per part $ ', priceIn),
+        h('label', {}, 'Promise day ', promiseIn),
+        send),
+      result,
+      h('p', { class: 'small muted' }, 'Rates are weekly cost over weekly hours. Material is paid on release; the customer pays ', term('net-30'), ' after delivery.')),
+    timelineBox);
+}
+
+function dayDiff(d: number): string {
+  return d === 0 ? 'on' : d > 0 ? `${d} days after` : `${-d} days before`;
+}
+
+function upgrades(view: LiveView, submit: Submit): HTMLElement {
+  const seen = new Set<string>();
+  const buyable: Station[] = [];
+  for (const st of view.stations) {
+    if (st.purchasePrice === undefined || seen.has(st.process)) continue;
+    seen.add(st.process);
+    buyable.push(st);
+  }
+  return h('div', { class: 'cols' },
+    h('section', { class: 'col' },
+      h('h2', {}, 'Buy a station'),
+      h('table', { class: 'tbl' },
+        h('thead', {}, h('tr', {}, h('th', {}, 'Station'), h('th', { class: 'num' }, 'Price now'), h('th', { class: 'num' }, 'Each week'), h('th', { class: 'num' }, 'Hours a week'), h('th', {}))),
+        h('tbody', {}, buyable.map(st => {
+          const price = st.purchasePrice ?? 0;
+          return h('tr', {},
+            h('td', {}, annotate(st.name)),
+            h('td', { class: 'num' }, usd(price)),
+            h('td', { class: 'num' }, usd(st.costPerTurn)),
+            h('td', { class: 'num' }, `${st.hoursPerTurn} h`),
+            h('td', {}, h('button', { type: 'button', class: 'mini wide', disabled: price > view.cash, onclick: () => submit({ type: 'buy-station', station: st }) }, 'Buy')));
+        })))),
+    h('section', { class: 'col' },
+      h('h2', {}, 'People'),
+      h('p', {}, `Operators: ${view.operators}.`),
+      h('button', { type: 'button', class: 'mini wide', onclick: () => submit({ type: 'hire-operator' }) }, 'Hire an operator'),
+      h('p', { class: 'small muted' }, `Cash now ${usd(view.cash)}.`)));
+}

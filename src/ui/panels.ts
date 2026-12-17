@@ -1,0 +1,116 @@
+// Side panels on the live screen: the station inspector (queue order, inspection sampling) and the
+// job list (where each job's lots are, promise dates, release). Every change goes out as a move.
+import type { ShopMove } from '../shared/game';
+import { annotate, h, num, pct, usd } from './dom';
+import { jobColor } from './floor';
+import type { LiveView } from './source';
+
+type Submit = (m: ShopMove) => void;
+
+export function inspectorKey(view: LiveView, id: string | null): string {
+  const lots = view.lots.filter(l => l.station === id).map(l => l.id).join(',');
+  const st = view.stations.find(x => x.id === id);
+  const q = view.loads.find(l => l.station === id)?.queueHours ?? 0;
+  return `${id}|${lots}|${view.turn}|${view.bottleneck}|${st?.hoursPerTurn}|${q.toFixed(1)}|${view.inspectionSampling[id ?? ''] ?? ''}`;
+}
+
+export function inspector(view: LiveView, id: string | null, submit: Submit): HTMLElement {
+  const st = view.stations.find(x => x.id === id);
+  if (!st) return h('section', { class: 'panel' }, h('h2', {}, 'Station'), h('p', { class: 'muted' }, 'Select a station on the floor.'));
+  const load = view.loads.find(l => l.station === st.id);
+  const q = load?.queueHours ?? 0;
+  const lots = view.lots.filter(l => l.station === st.id);
+  const rate = st.hoursPerTurn > 0 ? st.costPerTurn / st.hoursPerTurn : 0;
+
+  const move = (from: number, to: number) => {
+    const ids = lots.map(l => l.id);
+    const [x] = ids.splice(from, 1);
+    if (x === undefined) return;
+    ids.splice(to, 0, x);
+    submit({ type: 'reorder-queue', station: st.id, lots: ids });
+  };
+
+  const rows = lots.map((lot, i) => {
+    const job = view.jobs.find(j => j.id === lot.job);
+    const fam = view.families.find(f => f.id === job?.family);
+    const step = fam?.route[lot.step];
+    const hours = step ? st.setupHours + lot.quantity * step.hoursPerPart : 0;
+    return h('tr', {},
+      h('td', { class: 'nowrap' }, h('span', { class: 'swatch', style: `background:${jobColor(view, lot.job)}` }), ` ${lot.job}`),
+      h('td', {}, `${lot.quantity} ${fam?.name.toLowerCase() ?? ''}`),
+      h('td', { class: 'num' }, st.cycleHours ? '' : num(hours)),
+      h('td', { class: 'num' }, job ? `day ${job.promiseDay}` : ''),
+      h('td', { class: 'btns' },
+        h('button', { type: 'button', class: 'mini', disabled: i === 0, title: `Move ${lot.id} up the queue`, 'aria-label': `Move ${lot.id} up`, onclick: () => move(i, i - 1) }, '\u25B2'),
+        h('button', { type: 'button', class: 'mini', disabled: i === lots.length - 1, title: `Move ${lot.id} down the queue`, 'aria-label': `Move ${lot.id} down`, onclick: () => move(i, i + 1) }, '\u25BC')));
+  });
+
+  const section = h('section', { class: 'panel' },
+    h('h2', {}, annotate(st.name), view.bottleneck === st.id ? h('span', { class: 'pill', title: 'Largest queue relative to its weekly hours' }, 'Bottleneck') : null),
+    h('dl', { class: 'facts' },
+      h('dt', {}, 'Hours a week'), h('dd', {}, `${st.hoursPerTurn} h${st.needsOperator ? ', one shift with an operator' : ', runs unattended'}`),
+      h('dt', {}, 'Setup'), h('dd', {}, `${st.setupHours} h on a change of part family`),
+      st.cycleHours ? [h('dt', {}, 'Batch'), h('dd', {}, `${st.batchSize} parts per ${st.cycleHours} h cycle`)] : null,
+      h('dt', {}, 'Cost'), h('dd', {}, `${usd(st.costPerTurn)} a week = ${usd(rate)} per available hour`),
+      h('dt', {}, 'Queue'), h('dd', {}, `${num(q)} h in ${lots.length} lot${lots.length === 1 ? '' : 's'} = ${num(st.hoursPerTurn ? q / st.hoursPerTurn : 0, 2)} weeks of its hours`),
+      h('dt', {}, 'Last week'), h('dd', {}, `busy ${pct(load?.utilization ?? 0)}, ${num((load?.utilization ?? 0) * st.hoursPerTurn)} of ${st.hoursPerTurn} h`)),
+    lots.length
+      ? h('table', { class: 'tbl' },
+        h('thead', {}, h('tr', {}, h('th', {}, 'Job'), h('th', {}, 'Lot'), h('th', { class: 'num' }, 'Hours'), h('th', { class: 'num' }, 'Promise'), h('th', {}, 'Order'))),
+        h('tbody', {}, rows))
+      : h('p', { class: 'muted' }, 'Queue empty.'),
+    lots.length ? h('p', { class: 'small muted' }, 'Top row is first in line.') : null);
+
+  if (st.kind === 'inspection') {
+    const share = view.inspectionSampling[st.id] ?? 1;
+    const out = h('output', {}, pct(share));
+    const input = h('input', {
+      type: 'range', min: 0, max: 100, step: 5, value: Math.round(share * 100), 'aria-label': 'Share of parts inspected',
+      oninput: (e: Event) => {
+        const v = Number((e.target as HTMLInputElement).value) / 100;
+        out.textContent = pct(v);
+        submit({ type: 'set-sampling', station: st.id, share: v });
+      },
+    });
+    section.append(h('label', { class: 'slider' }, 'Share of parts inspected ', input, ' ', out));
+  }
+  return section;
+}
+
+export function jobsKey(view: LiveView): string {
+  return view.jobs.map(j => `${j.id}:${j.status}`).join(',') + '|' + view.lots.map(l => `${l.id}@${l.station}`).join(',') + `|${view.day}`;
+}
+
+export function jobsPanel(view: LiveView, submit: Submit): HTMLElement {
+  const open = view.jobs.filter(j => j.status !== 'paid' && j.status !== 'lost' && j.status !== 'quoted');
+  const order = view.families[0]?.route.length ?? 0;
+  const rows = open.map(job => {
+    const fam = view.families.find(f => f.id === job.family);
+    const lots = view.lots.filter(l => l.job === job.id);
+    let where: Node | string = '';
+    if (job.status === 'shipped') where = `shipped day ${job.shippedDay}`;
+    else if (job.status === 'won') {
+      const size = h('input', { type: 'number', min: 1, max: job.quantity, value: job.quantity, class: 'lotsize', 'aria-label': `Lot size for ${job.id}`, title: 'Parts per lot' });
+      where = h('span', {}, 'not released ',
+        size,
+        h('button', { type: 'button', class: 'mini wide', title: `Release ${job.id}: material is paid now`, onclick: () => submit({ type: 'release', job: job.id, lotSize: Math.max(1, Number(size.value) || job.quantity) }) }, 'Release'));
+    } else {
+      where = lots.map(l => {
+        const st = view.stations.find(x => x.id === l.station);
+        return `${l.quantity} at ${st?.name ?? 'outside'} (step ${l.step + 1} of ${order})`;
+      }).join('; ');
+    }
+    const left = job.promiseDay - view.day;
+    const due = job.status === 'shipped' ? '' : left > 0 ? `${left} d left` : left === 0 ? 'due today' : `${-left} d past`;
+    return h('tr', {},
+      h('td', { class: 'nowrap' }, h('span', { class: 'swatch', style: `background:${jobColor(view, job.id)}` }), ` ${job.id}`),
+      h('td', {}, `${job.quantity} ${fam?.name.toLowerCase() ?? ''}`),
+      h('td', { class: 'num' }, `day ${job.promiseDay}`, h('br'), h('span', { class: left < 0 && job.status !== 'shipped' ? 'small over' : 'small muted' }, due)),
+      h('td', { class: 'where' }, where));
+  });
+  return h('section', { class: 'panel' },
+    h('h2', {}, 'Jobs'),
+    rows.length
+      ? h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, h('th', {}, 'Job'), h('th', {}, 'Parts'), h('th', { class: 'num' }, 'Promise'), h('th', {}, 'Where'))), h('tbody', {}, rows))
+      : h('p', { class: 'muted' }, 'No open jobs.'));
+}
