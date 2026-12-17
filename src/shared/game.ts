@@ -1,7 +1,7 @@
 // The contract between Sim and UI: the data model and the moves a seat can make. Owned by the Lead.
 // A change here is its own PR, merged before work that depends on it.
-// Draft. These are the network types for Phase 2 (docs/design.md section 5). The Phase 1 shop-flow
-// types (stations, routes, work in progress, jobs, cash) are the Lead's first Phase 1 issue.
+// Shared units come first, then Phase 1 (shop flow, docs/design.md section 4), then the Phase 2
+// network types (design section 5), which are not used until Phase 2 starts.
 
 /** A whole number of turns since the game started. One turn is one week (design 5.1). */
 export type Turn = number;
@@ -18,6 +18,196 @@ export type OrderId = string;
 
 /** A process step a shop can run, for example printing, heat treatment, machining, inspection. */
 export type ProcessId = string;
+
+// ===== Phase 1: shop flow (design section 4) =====
+
+export type StationId = string;
+export type FamilyId = string;
+export type JobId = string;
+export type LotId = string;
+export type CustomerId = string;
+
+/** What a station does. Outside processes are bought from another shop at a fixed price and lead time until Phase 2. */
+export type StationKind = 'machine' | 'bench' | 'furnace' | 'inspection' | 'outside';
+
+export interface Station {
+  id: StationId;
+  name: string;
+  kind: StationKind;
+  /** The process this station runs; route steps name a process, not a station. */
+  process: ProcessId;
+  /** Hours the station can work per turn (one week). Zero for outside processes. */
+  hoursPerTurn: number;
+  /** Hours lost when the station switches to a different part family. */
+  setupHours: number;
+  /** Parts processed together in one cycle. 1 means one at a time; a furnace loads many. */
+  batchSize: number;
+  /** Hours per cycle for batch stations, where cycle time does not depend on how full the batch is. */
+  cycleHours?: number;
+  /** True if the station runs only while an operator is assigned. */
+  needsOperator: boolean;
+  /** Price to buy one more of this station during the game. */
+  purchasePrice?: Usd;
+  /** Fixed cost per turn whether or not it runs (lease, power, maintenance). */
+  costPerTurn: Usd;
+  /** Outside processes only: price per part and turns until the lot comes back. */
+  outside?: { pricePerPart: Usd; leadTurns: number };
+}
+
+/** What happens to a part found defective after a step. */
+export type DefectOutcome = 'scrap' | 'rework';
+
+export interface RouteStep {
+  process: ProcessId;
+  /** Hours of station time per part, excluding setup. Ignored for batch stations, which use cycleHours. */
+  hoursPerPart: number;
+  /** Chance a part comes out of this step defective at light load with no recent setup, 0 to 1.
+   *  The sim raises it with load and changeovers (design section 2, truth 5). */
+  baseDefectRate: number;
+  onDefect: DefectOutcome;
+  /** For rework: index of the step the part returns to. */
+  reworkToStep?: number;
+  /** A part cannot ship until every required step is done (truth 1). Inspection steps may be optional. */
+  required: boolean;
+}
+
+export interface PartFamily {
+  id: FamilyId;
+  name: string;
+  /** Material bought when a job is released, per part. */
+  materialCostPerPart: Usd;
+  route: RouteStep[];
+}
+
+export interface JobOffer {
+  id: JobId;
+  customer: CustomerId;
+  family: FamilyId;
+  quantity: number;
+  needDay: Day;
+  /** The highest price per part this customer will currently accept. Hidden from the player. */
+  maxPricePerPart?: Usd;
+  /** Turn after which the offer disappears. */
+  expiresTurn: Turn;
+}
+
+export type JobStatus = 'quoted' | 'won' | 'lost' | 'released' | 'shipped' | 'paid';
+
+export interface Job {
+  id: JobId;
+  offer: JobId;
+  customer: CustomerId;
+  family: FamilyId;
+  quantity: number;
+  pricePerPart: Usd;
+  promiseDay: Day;
+  status: JobStatus;
+  shippedDay?: Day;
+  /** Parts delivered that later turned out defective (escapes). Known only after the customer reports them. */
+  escapesReported?: number;
+}
+
+/** A group of parts from one job moving through the route together. */
+export interface Lot {
+  id: LotId;
+  job: JobId;
+  /** Index of the route step the lot is waiting for or in. */
+  step: number;
+  quantity: number;
+  /** Station whose queue holds the lot, or null while at an outside process. */
+  station: StationId | null;
+  /** Defects found by inspection and waiting for rework. Known to the player. */
+  knownDefects: number;
+}
+
+export interface CustomerRecord {
+  id: CustomerId;
+  name: string;
+  /** Share of recent deliveries on time and without reported escapes, 0 to 1. */
+  deliveryScore: number;
+}
+
+export type LedgerKind = 'material' | 'station' | 'labor' | 'outside' | 'receipt' | 'purchase' | 'hire';
+
+export interface LedgerEntry {
+  turn: Turn;
+  kind: LedgerKind;
+  /** Negative for money out, positive for money in. */
+  amount: Usd;
+  job?: JobId;
+  note?: string;
+}
+
+export interface Receivable {
+  job: JobId;
+  amount: Usd;
+  /** Delivery day plus 30 (net-30). */
+  dueDay: Day;
+}
+
+export interface StationLoad {
+  station: StationId;
+  /** Hours of work waiting in the queue. */
+  queueHours: number;
+  /** Hours worked last turn divided by hours available, 0 to 1. */
+  utilization: number;
+}
+
+/**
+ * What the player can see. Built by the sim from ShopState. It never contains hidden defects or a
+ * customer's maximum price, so the UI cannot show what the shop does not know.
+ */
+export interface ShopView {
+  turn: Turn;
+  day: Day;
+  seed: number;
+  cash: Usd;
+  stations: Station[];
+  operators: number;
+  families: PartFamily[];
+  offers: Omit<JobOffer, 'maxPricePerPart'>[];
+  jobs: Job[];
+  lots: Lot[];
+  loads: StationLoad[];
+  /** Station with the largest queue relative to its capacity, if any work is waiting. */
+  bottleneck: StationId | null;
+  /** Share of parts inspected at each inspection station, 0 to 1, as set by the player. */
+  inspectionSampling: Record<StationId, number>;
+  customers: CustomerRecord[];
+  ledger: LedgerEntry[];
+  receivables: Receivable[];
+  /** Plain-language account of what happened last turn, with numbers. No advice. */
+  lastTurnEvents: string[];
+}
+
+/**
+ * The sim's full state. Only src/sim/ reads the hidden fields. Same seed plus the same move log
+ * reproduces it exactly.
+ */
+export interface ShopState extends Omit<ShopView, 'offers' | 'loads' | 'bottleneck' | 'lastTurnEvents'> {
+  offers: JobOffer[];
+  /** Defective parts in each lot that no inspection has found yet. */
+  hiddenDefects: Record<LotId, number>;
+  /** Shipped parts that are defective and not yet reported by the customer. */
+  hiddenEscapes: Record<JobId, number>;
+  /** Family each station last ran, for setup. */
+  lastFamily: Record<StationId, FamilyId | null>;
+  /** Internal state of the seeded RNG. */
+  rngState: number;
+  moveLog: { turn: Turn; move: ShopMove }[];
+}
+
+/** Moves the player can make in Phase 1. */
+export type ShopMove =
+  | { type: 'quote'; offer: JobId; pricePerPart: Usd; promiseDay: Day }
+  | { type: 'release'; job: JobId; lotSize: number }
+  | { type: 'set-sampling'; station: StationId; share: number }
+  | { type: 'reorder-queue'; station: StationId; lots: LotId[] }
+  | { type: 'buy-station'; station: Station }
+  | { type: 'hire-operator' }
+  | { type: 'end-turn' };
+
+// ===== Phase 2: the network (design section 5) =====
 
 /** How far an outside shop's capability is proven (design 5.5). */
 export type EvidenceTier = 'claimed' | 'assessed' | 'validated';
@@ -142,7 +332,7 @@ export interface TurnState {
  * The player sees AI shops' tiers and delivery records but never their queues; a queue shows only
  * through the price and promise date in a Quote answering a ProcessRequest (design 5.3).
  */
-export type Move =
+export type NetworkMove =
   | { type: 'post-process-request'; shop: ShopId; request: Omit<ProcessRequest, 'id' | 'kind' | 'requestingShop'> }
   | { type: 'quote'; shop: ShopId; request: RequestId; price: Usd; promiseDay: Day }
   | { type: 'decline'; shop: ShopId; request: RequestId }
