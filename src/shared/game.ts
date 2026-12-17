@@ -230,6 +230,24 @@ export interface ShopState extends Omit<ShopView, 'offers' | 'loads' | 'bottlene
   moveLog: { tick: Tick; move: ShopMove }[];
 }
 
+/**
+ * A scenario's opening position. src/data/ exports these and the sim builds a ShopState from one plus a
+ * seed. How scripted customers post later offers is game data, not contract, and stays in src/data/.
+ */
+export interface StartingShop {
+  cash: Usd;
+  stations: Station[];
+  /** People at each station that needs an operator. A station with no crew does no work. */
+  crew: Record<StationId, number>;
+  overheadPerTurn: Usd;
+  families: PartFamily[];
+  customers: CustomerRecord[];
+  /** Offers on the table at the start. */
+  offers: JobOffer[];
+  /** Jobs already won at the start. */
+  jobs: Job[];
+}
+
 /** Moves the player can make in Phase 1. 'end-turn' ends a week review and resumes the clock. */
 export type ShopMove =
   | { type: 'quote'; offer: JobId; pricePerPart: Usd; promiseDay: Day }
