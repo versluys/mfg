@@ -41,6 +41,16 @@ The player's shop as a flow of material through stations.
 - **Cash.** Material is bought when a job starts. The customer pays 30 days after delivery (net-30). Labor and machine payments go out every turn. The player can have a full order book and an empty bank.
 - **Orders.** A small set of scripted customers post jobs with a quantity, a need date and a price. The player quotes from their own cost, queue and yield. A late or defective delivery lowers the delivery record and the next price the customer will pay.
 - **Buying capacity.** The player can buy a second machine, hire an operator or add inspection. Each costs cash now and pays back only if it sits at the real bottleneck.
+- **Shifts and overtime (Eric, Dec 18).** A station has room for a set number of people at once: one at a mill, one at an inspection station, two at a bench. A person hired beyond that does not add hours inside the day shift. They work a second shift on the same station at a 20% premium over the day wage, and while they are in the building the furnace can be loaded. Overtime is a switch per station, on and off with the workload, in place of a hire: the weekday crew comes in on the weekend and is paid the overtime rate. When anyone is working outside the day shift the floor is dimmed, not dark, and the clock runs at the day-shift pace. Issue #54.
+
+  The Lead's reading where Eric's words stop, each open to his correction:
+  - The second shift is weekdays 16:00 to 24:00, straight after the day shift.
+  - Two shifts at most. A third person at a one-person station is refused, because a third shift would need a premium nobody has set.
+  - The bench takes two per shift, so a third and fourth technician work the second shift.
+  - A person hired for a bought second machine works days at the day wage.
+  - Overtime is Saturday, or Saturday and Sunday, the player's choice per station. Each person works their own shift hours on those days.
+  - Overtime pay is 1.5 times the person's own rate, so a second-shift person's overtime hour costs 1.8 times the day wage.
+  - Overtime costs pay and nothing else for now. No fatigue or defect effect is modeled.
 
 ## 5. Network (Phase 2)
 
@@ -94,7 +104,7 @@ An outside shop's capability is claimed, assessed (after an audit that costs tim
 These are modeling choices, not observations from a real shop. Each is open to change if play shows it teaches something false.
 
 1. **The bottleneck mechanism.** The printer runs unattended around the clock; every post-processing step runs on one 40-hour shift. That ratio, not a script, is what makes post-processing the bottleneck in Option A.
-2. **Labor is per station.** Each person is the capacity of one station (bench 40 h, mill 40 h, owner inspection 15 h in Option A). People do not move to where work piles up. Shared labor is a later contract change if play calls for it.
+2. **Labor is per station.** Each person is the capacity of one station (bench 40 h, mill 40 h, owner inspection 15 h in Option A). People do not move to where work piles up. Shared labor is a later contract change if play calls for it. Since Dec 18 a person beyond a station's room per shift adds a second shift, not more hours in the day (section 4, shifts and overtime).
 3. **Defect rates rise with load and changeovers**, from invented base rates. No published source gives these for the starting cast.
 4. **Cost-share sources do not prove time-share.** Published figures put post-processing at roughly a quarter to two fifths of metal printed part cost. The game's time ratios are invented to fit that, not derived from it.
 
@@ -114,6 +124,9 @@ The typed contract lives in `src/shared/game.ts`. The Lead extends it for each p
 | Risk markup | 0.5 x (1 - score) |
 | AI decline above | 95% utilization |
 | Payment terms | net-30 |
+| People per shift | mill 1, inspection 1, bench 2 (Eric, Dec 18) |
+| Second shift premium | 20% over the day wage (Eric, Dec 18) |
+| Overtime rate | 1.5 x the person's rate (the US Fair Labor Standards Act floor for hours over 40 in a week) |
 | Region | 60-minute drive |
 
 ## 8. Out of scope
@@ -125,3 +138,6 @@ Process windows, multiplayer, physics-grade simulation, branded machines or real
 1. May an AI shop overpromise to win work, which would make delivery records matter more?
 2. Should small buys be awarded on price alone among qualified shops?
 3. In the 3D phase, does the 3D view replace the 2D floor or sit beside it?
+4. May a one-person station run a third shift, midnight to 08:00, and at what premium? With one, the furnace could be loaded around the clock.
+5. What does sustained overtime cost besides pay? With no other cost, overtime beats hiring in every case.
+6. The owner is paid nothing at inspection. Does the owner work overtime, and is it free?
