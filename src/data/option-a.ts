@@ -12,6 +12,10 @@
 // around the clock and every post-processing step runs on one 40 hour shift, so the people stations
 // fill up long before the printer does. Labor is per station (design 5.6, assumption 2).
 //
+// Shifts and overtime (Eric, Dec 18; design 4; notes and source [S9] in
+// docs/design/2026-12-18-shifts-and-overtime.md): each people station has room for a set number of
+// people at once (peoplePerShift). A person beyond that works a second shift on the same station.
+//
 // Acronyms: LPBF, laser powder bed fusion (a laser melts metal powder layer by layer on a steel build
 // plate). 316L and 17-4PH are two common stainless steels.
 
@@ -57,6 +61,7 @@ const bench: Station = {
   setupHours: 0, // tuning: no fixture change between families at the bench
   batchSize: 1, // tuning: one part at a time
   needsOperator: true, // tuning: per-station labor, the technician is this station's capacity
+  peoplePerShift: 2, // tuning: set by Eric, Dec 18 (issue #54): two people can work the bench at once
   purchasePrice: 2_000, // tuning: a second bench, hand tools and extraction; needs a second technician to run
   costPerTurn: 50, // tuning: consumables (blades, abrasives, gloves)
 };
@@ -70,6 +75,7 @@ const mill: Station = {
   setupHours: 1.75, // tuning: fixture setup per family change; options doc range 1.5 to 2 h
   batchSize: 1, // tuning: one part at a time
   needsOperator: true, // tuning: per-station labor, the machinist is this station's capacity
+  peoplePerShift: 1, // tuning: set by Eric, Dec 18 (issue #54): one spindle, one machinist; a second works the second shift
   purchasePrice: 8_000, // tuning: down payment on a second used mill
   costPerTurn: 600, // tuning: used mill payment and tooling
 };
@@ -83,6 +89,7 @@ const inspection: Station = {
   setupHours: 0.25, // tuning: gauge and drawing change per family
   batchSize: 1, // tuning: one part at a time
   needsOperator: true, // tuning: per-station labor, the owner is this station's capacity
+  peoplePerShift: 1, // tuning: set by Eric, Dec 18 (issue #54): one person inspects per shift
   purchasePrice: 3_000, // tuning: a second gauge set and surface plate; needs an inspector to run
   costPerTurn: 0, // tuning: owner's own gauges, no recurring cost
 };
@@ -414,6 +421,8 @@ export const optionASettings: ScenarioSettings = {
   name: 'Integrated metal printing shop',
   paymentTermsDays: 30, // tuning: design 7, net-30
   inspectionSampling: { inspection: 1 }, // tuning: inspect every part at the start
+  secondShiftPremium: 0.2, // tuning: set by Eric, Dec 18 (issue #54): second shift pays 20% over the day wage
+  overtimeRate: 1.5, // sourced [S9]: the US Fair Labor Standards Act floor for hours over 40 in a workweek
 };
 
 /** Weekly loaded cost of each starting person, by station. */

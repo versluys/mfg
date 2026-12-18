@@ -65,4 +65,8 @@ export interface ScenarioSettings {
   paymentTermsDays: number;
   /** Starting share of parts inspected at each inspection station, 0 to 1. */
   inspectionSampling: Record<StationId, number>;
+  /** Extra pay for a person on the second shift, as a share of the day wage: 0.2 is 20% more. */
+  secondShiftPremium: number;
+  /** What an overtime hour pays, as a multiple of the person's own hourly rate. */
+  overtimeRate: number;
 }
