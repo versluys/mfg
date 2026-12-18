@@ -1,6 +1,6 @@
 // Queues, the bottleneck, setup, batching and outside processes. Owned by the Sim agent.
 import { describe, expect, it } from 'vitest';
-import { applyMove, buildView, createGame, queueHours, runToReview, step, type SimState, type StartingShop } from '../../src/sim/index';
+import { applyMove, buildView, createGame, forwardHours, queueHours, runToReview, step, type SimState, type StartingShop } from '../../src/sim/index';
 import { furnaceShop, miniShop, station, stepAt, wonJob } from './fixture';
 
 /** In each week review: release the next 50-part job, apply any extra moves, resume, run the week. */
@@ -200,5 +200,104 @@ describe('outside processes', () => {
     expect(s.tick).toBe(sent + 169);
     expect(s.lots[0]!.step).toBeGreaterThanOrEqual(2);
     expect(s.flow.events.some(e => e.includes('came back'))).toBe(true);
+  });
+});
+
+/**
+ * A re-entrant route, like Option A's bench: bench (0.5 h a part), mill (0.1 h), bench again (2 h),
+ * inspection (0.1 h). The second bench visit is work that will come back to the bench.
+ */
+function reentrantShop(quantity = 10): StartingShop {
+  return {
+    cash: 0,
+    stations: [
+      station({ id: 'bench', process: 'bench', kind: 'bench' }),
+      station({ id: 'mill', process: 'mill' }),
+      station({ id: 'inspect', process: 'inspect', kind: 'inspection', hoursPerTurn: 15 }),
+    ],
+    crew: { bench: 1, mill: 1, inspect: 1 },
+    overheadPerTurn: 0,
+    customers: [],
+    offers: [],
+    families: [
+      { id: 'part', name: 'Part', materialCostPerPart: 0, route: [stepAt('bench', 0.5), stepAt('mill', 0.1), stepAt('bench', 2), stepAt('inspect', 0.1)] },
+    ],
+    jobs: [wonJob('R1', 'part', quantity)],
+  };
+}
+
+const fh = (s: SimState, id: string): number => forwardHours(s, s.stations.find(x => x.id === id)!);
+
+describe('forward load and the bottleneck (issue #30)', () => {
+  it('counts the later visits a lot will make to the station it is waiting at', () => {
+    let s = createGame(reentrantShop(), 1);
+    s = applyMove(s, { type: 'release', job: 'R1', lotSize: 10 });
+    // Waiting now: 10 x 0.5 h. Coming back after the mill: 10 x 2 h.
+    expect(qh(s, 'bench')).toBeCloseTo(5, 9);
+    expect(fh(s, 'bench')).toBeCloseTo(25, 9);
+    // The lot has not reached inspection or the mill yet, so they carry only what waits at them now.
+    expect(fh(s, 'inspect')).toBe(0);
+    expect(fh(s, 'mill')).toBe(0);
+  });
+
+  it('keeps counting the return while the lot is at another station, and the bench stays the bottleneck', () => {
+    let s = createGame(reentrantShop(), 1);
+    s = applyMove(s, { type: 'release', job: 'R1', lotSize: 10 });
+    s = applyMove(s, { type: 'end-turn' });
+    // Monday 08:00 to 13:00 at the bench (5 h); at 13:00 the lot joins the mill queue.
+    s = step(s, 13);
+    const lot = s.lots[0]!;
+    expect(lot.station).toBe('mill');
+    expect(qh(s, 'bench')).toBe(0);
+    expect(fh(s, 'bench')).toBeCloseTo(20, 9);
+    // Mill: 1 h on 40 h. Bench: nothing waiting but 20 h coming back on 40 h. The bench is the bottleneck.
+    expect(buildView(s).bottleneck).toBe('bench');
+  });
+
+  it('shares the work coming back among stations of the same process by weekly capacity', () => {
+    let s = createGame(reentrantShop(), 1);
+    const bench = s.stations.find(x => x.id === 'bench')!;
+    s = applyMove(s, { type: 'buy-station', station: bench });
+    s = applyMove(s, { type: 'release', job: 'R1', lotSize: 10 });
+    // bench-2 has no crew: it gets none of the 20 h coming back.
+    expect(fh(s, 'bench-2')).toBe(0);
+    expect(fh(s, 'bench')).toBeCloseTo(25, 9);
+    s = applyMove(s, { type: 'hire-operator', station: 'bench-2' });
+    // Equal capacity: 10 h each of the 20 h coming back, plus what waits at each now.
+    expect(fh(s, 'bench')).toBeCloseTo(15, 9);
+    expect(fh(s, 'bench-2')).toBeCloseTo(10, 9);
+  });
+
+  it('keeps queueHours as the work waiting now (what the view shows)', () => {
+    let s = createGame(reentrantShop(), 1);
+    s = applyMove(s, { type: 'release', job: 'R1', lotSize: 10 });
+    expect(buildView(s).loads.find(l => l.station === 'bench')!.queueHours).toBe(5);
+  });
+});
+
+describe('contract fields filled by the sim (#32)', () => {
+  it('marks only the lot a station is working on as inWork, including a running furnace load', () => {
+    let s = createGame(furnaceShop({ partsPerLoad: 6, quantities: [6, 6] }), 1);
+    s = applyMove(s, { type: 'release', job: 'F1', lotSize: 6 });
+    s = applyMove(s, { type: 'release', job: 'F2', lotSize: 6 });
+    expect(s.lots.every(l => l.inWork === false)).toBe(true);
+    s = applyMove(s, { type: 'end-turn' });
+    s = step(s, 9); // Monday 08:00 to 09:00: the bench has started the first lot
+    expect(s.lots.filter(l => l.inWork).map(l => l.id)).toEqual(['L1']);
+    // The first lot (6 h) leaves the bench at 14:00 and the furnace loads it in the same shift.
+    s = step(s, 7);
+    const inWork = s.lots.filter(l => l.inWork);
+    expect(inWork.map(l => `${l.id}@${l.station}`).sort()).toEqual(['L1@furnace', 'L2@bench']);
+    // Waiting lots are never in work.
+    for (const l of s.lots) if (!l.inWork) expect(s.flow.active[l.station ?? '']?.lots ?? []).not.toContain(l.id);
+  });
+
+  it('fills Job.needDay from the starting data, defaulting to promiseDay when it is missing', () => {
+    const start = miniShop(2);
+    start.jobs[0] = { ...start.jobs[0]!, needDay: 40, promiseDay: 45 };
+    const s = createGame(start, 1);
+    expect(s.jobs[0]!.needDay).toBe(40);
+    expect(s.jobs[1]!.needDay).toBe(s.jobs[1]!.promiseDay);
+    expect(buildView(s).jobs[1]!.needDay).toBe(999);
   });
 });

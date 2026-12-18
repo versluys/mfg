@@ -6,9 +6,11 @@
 import { describe, expect, it } from 'vitest';
 import { optionA } from '../../src/data/index';
 import type { Job, StartingShop } from '../../src/shared/game';
-import { applyMove, buildView, createGame, runToReview, type SimState } from '../../src/sim/index';
+import { applyMove, buildView, createGame, forwardHours, runToReview, weeklyCapacity, type SimState } from '../../src/sim/index';
 
 const WEEKS = 4;
+/** The longer runs that check what happens after a second bench technician is hired. */
+const LONG = 8;
 
 const job = (id: string, family: string, quantity: number): Job => ({
   id,
@@ -21,27 +23,35 @@ const job = (id: string, family: string, quantity: number): Job => ({
   status: 'won',
 });
 
-function start(): StartingShop {
+function start(weeks = WEEKS): StartingShop {
   const jobs: Job[] = [];
-  for (let w = 1; w <= WEEKS; w++) jobs.push(job(`B${w}`, 'bracket', 24), job(`M${w}`, 'manifold', 6));
+  for (let w = 1; w <= weeks; w++) jobs.push(job(`B${w}`, 'bracket', 24), job(`M${w}`, 'manifold', 6));
   return { ...optionA, jobs };
 }
 
-function run(): { s: SimState; util: Record<string, number>[] } {
-  let s = createGame(start(), 1);
+/**
+ * Run `weeks` weeks of the release pattern. If `hireAtWeek` is set, a second technician joins the bench
+ * in that week's review (before its releases). Returns the final state, each week's utilization and
+ * the bottleneck label at the end of each week.
+ */
+function run(weeks = WEEKS, hireAtWeek?: number): { s: SimState; util: Record<string, number>[]; bottleneck: (string | null)[] } {
+  let s = createGame(start(weeks), 1);
   const util: Record<string, number>[] = [];
-  for (let w = 1; w <= WEEKS; w++) {
+  const bottleneck: (string | null)[] = [];
+  for (let w = 1; w <= weeks; w++) {
+    if (w === hireAtWeek) s = applyMove(s, { type: 'hire-operator', station: 'bench' });
     s = applyMove(s, { type: 'release', job: `B${w}`, lotSize: 12 });
     s = applyMove(s, { type: 'release', job: `M${w}`, lotSize: 6 });
     s = applyMove(s, { type: 'end-turn' });
     s = runToReview(s);
     util.push(Object.fromEntries(buildView(s).loads.map(l => [l.station, l.utilization])));
+    bottleneck.push(buildView(s).bottleneck);
   }
-  return { s, util };
+  return { s, util, bottleneck };
 }
 
 describe('Option A, 4 weeks, two bracket plates and one manifold plate released each week', () => {
-  const { s, util } = run();
+  const { s, util, bottleneck } = run();
   const view = buildView(s);
   const load = (id: string) => view.loads.find(l => l.station === id)!;
 
@@ -64,15 +74,39 @@ describe('Option A, 4 weeks, two bracket plates and one manifold plate released 
     expect(util.map(u => u.furnace)).toEqual([10 / 168, 30 / 168, 20 / 168, 20 / 168].map(x => Math.round(x * 1e6) / 1e6));
   });
 
-  it('work piles up at the bench', () => {
+  it('work piles up at the bench and the bottleneck label says so (issue #30)', () => {
     expect(load('bench').queueHours).toBeGreaterThan(load('printer').queueHours);
     const waiting = (id: string) => s.lots.filter(l => l.station === id).length;
     expect(waiting('bench')).toBeGreaterThan(waiting('inspection'));
-    // The bottleneck label (queue hours over weekly capacity) reads inspection at this snapshot: 3.25 h on
-    // the owner's 15 h against 7.6 h on the bench's 40 h. Bench queue hours count only each lot's current
-    // step (depowder, 0.5 h a plate), not the saw and support removal the same plates bring back to the
-    // bench later, so the label understates the bench. Reported to the Lead, not changed here.
-    expect(view.bottleneck).toBe('inspection');
+    // Waiting now, the bench holds 7.6 h on 40 h and inspection 3.25 h on 15 h. Counting the saw and
+    // support removal that plates at the furnace and in the bench queue will bring back, the bench has
+    // more than two weeks of work in front of it, so it is the bottleneck. Before #30 this read inspection.
+    const ratio = (id: string) => {
+      const st = s.stations.find(x => x.id === id)!;
+      return forwardHours(s, st) / weeklyCapacity(s, st);
+    };
+    expect(ratio('bench')).toBeGreaterThan(2);
+    expect(ratio('bench')).toBeGreaterThan(ratio('inspection'));
+    expect(view.bottleneck).toBe('bench');
+    // The bench is the bottleneck at the end of every one of the four weeks.
+    expect(bottleneck).toEqual(['bench', 'bench', 'bench', 'bench']);
+  });
+
+  it('inspection becomes the bottleneck only after a second bench technician is hired', () => {
+    // Without the hire the bench stays the bottleneck: it is asked about 53 h a week on 40 h.
+    const stay = run(LONG);
+    expect(stay.bottleneck.every(b => b === 'bench')).toBe(true);
+
+    // Hired in the week 5 review. The bench now has 80 h a week, but the backlog it built in weeks 1 to 4
+    // has to drain first, so the label moves to inspection (about 13 h a week asked of the owner's 15 h)
+    // a little later, not at the moment of the hire.
+    const hired = run(LONG, WEEKS + 1);
+    expect(hired.bottleneck.slice(0, WEEKS)).toEqual(['bench', 'bench', 'bench', 'bench']);
+    const firstInspection = hired.bottleneck.indexOf('inspection');
+    expect(firstInspection).toBeGreaterThanOrEqual(WEEKS); // never before the hire
+    expect(hired.bottleneck[LONG - 1]).toBe('inspection');
+    expect(hired.util[LONG - 1]!.inspection).toBe(1);
+    expect(hired.util[LONG - 1]!.bench).toBeLessThan(1);
   });
 
   it('reports utilization for the PR', () => {
