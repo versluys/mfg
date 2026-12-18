@@ -3,6 +3,8 @@
 import type { ShopMove, ShopView } from '../shared/game';
 import { annotate, h, num, pct, stacked, usd } from './dom';
 import { jobColor, partsNoun, shortName } from './palette';
+import { crewText } from './load';
+import { overtimeKey, overtimeSwitch } from './overtime';
 import { rateOf, weeklyHours } from './quote-math';
 
 type Submit = (m: ShopMove) => void;
@@ -23,7 +25,7 @@ export function inspectorKey(view: ShopView, id: string | null): string {
   const crew = view.crew[id ?? ''] ?? 0;
   const load = view.loads.find(l => l.station === id);
   const q = load?.queueHours ?? 0;
-  return `${id}|${(load?.forwardHours ?? -1).toFixed(1)}|${pct(load?.utilization ?? 0)}|${lots}|${view.turn}|${view.bottleneck}|${st?.hoursPerTurn}|${crew}|${q.toFixed(1)}|${view.inspectionSampling[id ?? ''] ?? ''}`;
+  return `${id}|${(load?.forwardHours ?? -1).toFixed(1)}|${pct(load?.utilization ?? 0)}|${lots}|${view.turn}|${view.bottleneck}|${st?.hoursPerTurn}|${crew}|${q.toFixed(1)}|${view.inspectionSampling[id ?? ''] ?? ''}|${overtimeKey(view, id)}`;
 }
 
 export function inspector(view: ShopView, id: string | null, submit: Submit): HTMLElement {
@@ -34,7 +36,7 @@ export function inspector(view: ShopView, id: string | null, submit: Submit): HT
   const lots = view.lots.filter(l => l.station === st.id);
   const cap = weeklyHours(view, st);
   const rate = rateOf(view, st);
-  const crew = view.crew[st.id] ?? 0;
+  const wages = view.labor?.find(l => l.station === st.id)?.wagesPerTurn ?? 0;
 
   // The sim takes a new order for the lots that are waiting only; a lot in work stays where it is.
   const waiting = lots.filter(l => !l.inWork).map(l => l.id);
@@ -75,11 +77,11 @@ export function inspector(view: ShopView, id: string | null, submit: Submit): HT
       h('dt', {}, 'Waiting now'), h('dd', { class: cap > 0 && q > cap ? 'over' : '' }, `${num(q)} h in ${lots.length} lot${lots.length === 1 ? '' : 's'}${wk(q)}`),
       back !== null ? [h('dt', { title: 'Work that lots already released will bring back to this station later, for example a plate returning to the bench after the furnace' }, 'Coming back'), h('dd', {}, `${num(back)} h${wk(back)}`)] : null,
       h('dt', {}, 'Hours a week'), h('dd', {}, cap > 0 ? `${cap} h` : 'none, no crew'),
-      h('dt', {}, 'Crew'), h('dd', {}, st.needsOperator ? `${crew} ${crew === 1 ? 'person' : 'people'}, ${st.hoursPerTurn} h a week each on one shift` : 'runs unattended'),
+      h('dt', {}, 'Crew'), h('dd', {}, st.needsOperator ? `${crewText(view, st)}, ${st.hoursPerTurn} h a week each` : 'runs unattended'),
       h('dt', {}, 'Last week'), h('dd', {}, `busy ${pct(load?.utilization ?? 0)} of the hours it had`),
       h('dt', {}, 'Setup'), h('dd', {}, `${st.setupHours} h on a change of ${st.setupOn === 'material' ? 'material' : 'part family'}`),
       st.cycleHours ? [h('dt', {}, 'Batch'), h('dd', {}, `${st.batchSize} parts per ${st.cycleHours} h cycle`)] : null,
-      h('dt', {}, 'Cost'), h('dd', {}, `${usd(st.costPerTurn)} a week = ${usd(rate)} per available hour`)),
+      h('dt', {}, 'Cost'), h('dd', {}, `${usd(st.costPerTurn)} a week for the station${wages > 0 ? `, ${usd(wages)} in wages` : ''} = ${usd(rate)} per available hour`)),
     lots.length
       ? h('table', { class: 'tbl' },
         h('thead', {}, h('tr', {}, h('th', {}, 'Job'), h('th', {}, 'Lot'), h('th', { class: 'num' }, 'Hours'), h('th', { class: 'num' }, 'Promise'), h('th', {}, 'Order'))),
@@ -100,6 +102,8 @@ export function inspector(view: ShopView, id: string | null, submit: Submit): HT
     });
     section.append(h('label', { class: 'slider' }, 'Share of parts inspected ', input, ' ', out));
   }
+  const ot = overtimeSwitch(view, st, submit);
+  if (ot) section.append(ot);
   return section;
 }
 

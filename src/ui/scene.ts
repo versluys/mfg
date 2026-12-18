@@ -8,7 +8,7 @@
 import type { ShopView, Station } from '../shared/game';
 import { DIMETRIC, fitCamera, makeCamera, project, type Camera } from './camera';
 import { h, s } from './dom';
-import { laneModel, offShift, stationLabel, stationState, textOn, weeksText } from './load';
+import { floorLight, laneModel, stationLabel, stationState, textOn, weeksText } from './load';
 import { familyColor, jobColor, shortName } from './palette';
 import { BN_TIP } from './panels';
 import { along, assignSlots, center, DOCK, DOOR, FLOOR, leg, offsetPath, PLATE, plateSpots, travelPath, type Placed, type Pt, type Rect, type Slot } from './shop-layout';
@@ -116,7 +116,9 @@ export class Scene {
       h('span', { class: 'lg more', title: 'Each plate is one lot in its family\u2019s color. The number on it is the parts in the lot. On the dashed tape beside a station it is waiting, first in line nearest the start of the tape. On the machine it is in work. Over the line it is on its way to the next station.' },
         h('i', { class: 'lgplate' }), 'one lot: on the tape waiting, on the machine in work'),
       h('span', { class: 'lg more', title: 'Outside the day shift (weekdays 08:00 to 16:00) the floor is drawn dark. A station that is working stays lit.' },
-        h('i', { class: 'lgnight' }), 'dark floor: off shift'));
+        h('i', { class: 'lgnight' }), 'dark floor: off shift'),
+      h('span', { class: 'lg more', title: 'When someone is in outside the day shift, on a second shift or on weekend overtime, the floor is dimmed, not dark. A station that is working stays lit.' },
+        h('i', { class: 'lgnight lgdim' }), 'dimmed: second shift or overtime'));
   }
 
   private layout(view: ShopView, mode: SceneMode): void {
@@ -292,18 +294,21 @@ export class Scene {
     this.transits = this.transits.filter(t => now - t.start < TRANSIT_MS);
     const inTransit = new Set(this.transits.map(t => t.id));
 
-    const night = offShift(view.tick);
+    // Outside the day shift only working stations are lit; the floor is dim with someone in, dark with nobody.
+    const light = floorLight(view);
+    const night = light !== 'day';
     const states = new Map(view.stations.map(stn => [stn.id, stationState(view, stn)]));
-    const key = `${night}|${selected}|${view.bottleneck}|${view.lots.map(l => `${l.id}@${l.station}${l.inWork ? '*' : ''}${done(l) ? '!' : ''}`).join(',')}|${[...states.values()].map(x => (x.working ? 1 : 0)).join('')}`;
+    const key = `${light}|${selected}|${view.bottleneck}|${view.lots.map(l => `${l.id}@${l.station}${l.inWork ? '*' : ''}${done(l) ? '!' : ''}`).join(',')}|${[...states.values()].map(x => (x.working ? 2 : x.staffed ? 1 : 0)).join('')}`;
     if (key !== this.stateKey || moving || this.transits.length > 0) {
       this.stateKey = key;
-      this.el.classList.toggle('night', night);
+      this.el.classList.toggle('night', light === 'dark');
+      this.el.classList.toggle('dim', light === 'dim');
       this.draw(view, selected, now, night, states, inTransit, done);
     }
     this.updateTags(view, states, inTransit);
   }
 
-  private draw(view: ShopView, selected: string | null, now: number, night: boolean, states: Map<string, { working: boolean }>,
+  private draw(view: ShopView, selected: string | null, now: number, night: boolean, states: Map<string, { working: boolean; staffed?: boolean }>,
     inTransit: Set<string>, done: (l: { job: string; step: number; station: string | null }) => boolean): void {
     const under: SVGElement[] = [];
     const items: Item[] = [];
@@ -316,7 +321,9 @@ export class Scene {
       if (night && working) under.push(this.disc(cx, cy, 3.1, 'sc-pool'), this.disc(cx, cy, 2.0, 'sc-pool'));
       if (view.bottleneck === stn.id) under.push(this.poly(corners(grow(sl, 0.22)), 'sc-tape bn'));
       if (selected === stn.id) under.push(this.poly(corners(grow(sl, 0.36)), 'sc-tape sel'));
-      items.push({ depth: project(this.cam, cx, cy).depth, el: this.machine(stn, sl, !night || working, working) });
+      // Outside the day shift a station is lit when it is working or its people are in.
+      const lit = !night || working || states.get(stn.id)?.staffed === true;
+      items.push({ depth: project(this.cam, cx, cy).depth, el: this.machine(stn, sl, lit, working) });
 
       const here = view.lots.filter(l => l.station === stn.id && !inTransit.has(l.id));
       const inWork = here.filter(l => l.inWork), waiting = here.filter(l => !l.inWork);
@@ -325,11 +332,11 @@ export class Scene {
       inWork.slice(0, room).forEach((l, i, arr) => {
         const x = cx - (arr.length * (PLATE + 0.08) - 0.08) / 2 + i * (PLATE + 0.08) + (stn.kind === 'machine' && stn.needsOperator ? 0.3 : 0);
         const y = cy - PLATE / 2 + (stn.kind === 'machine' && stn.needsOperator ? 0.2 : 0);
-        items.push(this.plate(x, y, sl.h, jobColor(view, l.job), l.quantity, ` inwork${!night || working ? ' lit' : ''}`));
+        items.push(this.plate(x, y, sl.h, jobColor(view, l.job), l.quantity, ` inwork${lit ? ' lit' : ''}`));
       });
       plateSpots(sl.pad, waiting.length).forEach((sp, i) => {
         const l = waiting[i];
-        if (l) items.push(this.plate(sp[0], sp[1], sp[2], jobColor(view, l.job), l.quantity, night ? '' : ' lit'));
+        if (l) items.push(this.plate(sp[0], sp[1], sp[2], jobColor(view, l.job), l.quantity, lit ? ' lit' : ''));
       });
     }
     const shipped = view.lots.filter(l => done(l) && !inTransit.has(l.id));

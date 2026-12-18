@@ -71,6 +71,7 @@ button:focus-visible, [tabindex]:focus-visible, input:focus-visible { outline: 2
 .lgline { display: inline-block; width: 20px; height: 4px; border-radius: 2px; }
 .lgplate { display: inline-block; width: 13px; height: 8px; background: var(--ink-2); border: 1px solid var(--ink); transform: skewX(-24deg); }
 .lgnight { display: inline-block; width: 12px; height: 10px; background: #1a2c3f; border: 1px solid var(--ink); }
+.lgnight.lgdim { background: #46607a; }
 .floorrow { min-width: 0; position: relative; }
 /* The job tracker (issue #55): slides in from the left over the shop view. */
 .trackbtn { border: 1px solid var(--ink); background: var(--sheet); padding: 2px 10px; font: 600 12.5px var(--tech); align-self: center; }
@@ -131,6 +132,8 @@ footer .tapkeys { display: none; }
    shift the floor is dark and only a station that is working keeps its light faces. */
 .scene { position: relative; flex: none; --floor: var(--sheet); --fgrid: var(--grid-major); --wall-a: #eaf0f5; --wall-b: #dde6ee; --edge: var(--ink); }
 .scene.night { --floor: #1a2c3f; --fgrid: #25394d; --wall-a: #203347; --wall-b: #1c2e41; --edge: #8298ad; }
+/* Someone is in outside the day shift (issue #59): half way between day and dark. */
+.scene.dim { --floor: #46607a; --fgrid: #567089; --wall-a: #4f6a85; --wall-b: #48627c; --edge: #c4d1dd; }
 .scsvg { display: block; }
 .sc-floor { fill: var(--floor); }
 .sc-edge { fill: none; stroke: var(--edge); stroke-width: 1.5; stroke-linejoin: round; }
@@ -164,6 +167,13 @@ footer .tapkeys { display: none; }
 .plate polygon { stroke: var(--ink); stroke-width: .8; stroke-linejoin: round; }
 .plate.inwork .ptop { stroke-width: 2.2; }
 .scene.night .plate:not(.lit) { opacity: .5; }
+.scene.dim .mach:not(.lit) polygon { stroke: #c4d1dd; }
+.scene.dim .mach:not(.lit) .mt { fill: #5f7992; }
+.scene.dim .mach:not(.lit) .mf { fill: #556f88; }
+.scene.dim .mach:not(.lit) .ms { fill: #4c657d; }
+.scene.dim .mach:not(.lit) .minset, .scene.dim .mach:not(.lit) .mdoor, .scene.dim .mach:not(.lit) .mwin { fill: #556f88; }
+.scene.dim .plate:not(.lit) { opacity: .7; }
+.scene.dim .sc-pool { opacity: .09; }
 .pnum { font-family: var(--tech); font-weight: 700; pointer-events: none; }
 /* Plates and machines must not swallow the click or tap meant for the station target above them. */
 .scsvg .plate, .scsvg .mach { pointer-events: none; }
@@ -185,7 +195,7 @@ footer .tapkeys { display: none; }
 .lamp.on { background: var(--ink); }
 .scword { position: absolute; font: 600 11.5px var(--tech); color: var(--ink-2); white-space: nowrap; }
 .scword.strong { font-size: 12.5px; color: var(--ink); }
-.scene.night .scword { color: #d3dee8; }
+.scene.night .scword, .scene.dim .scword { color: #e6edf3; }
 .scene.compact .sctag { padding: 0 5px; }
 .scene.compact .sctag b { font-size: 11.5px; line-height: 17px; }
 .scene.compact .sctag.bn b { color: var(--red); }
@@ -225,6 +235,7 @@ footer .tapkeys { display: none; }
 .wkd { position: relative; border-right: 1px solid #5f7386; }
 .wkd:nth-child(7) { border-right: 0; }
 .wks { position: absolute; top: 0; bottom: 0; background: var(--sheet); }
+.wks.dim { background: #8fa3b6; }
 .wknow { position: absolute; top: -4px; bottom: -4px; width: 5px; margin-left: -2.5px; background: var(--sheet); border: 1.5px solid var(--ink); }
 .wkdays { display: grid; grid-template-columns: repeat(7, 1fr); margin-top: 2px; font-size: 10.5px; color: var(--muted); text-align: center; }
 /* Pinned while the column scrolls; the paper band keeps the panel that slides under it apart. */
@@ -351,6 +362,17 @@ footer .tapkeys { display: none; }
 .quoteform input { width: 96px; font: 14px var(--tech); padding: 4px 6px; border: 1px solid var(--rule); background: #fff; }
 .quoteform .primary { margin-left: 0; }
 .result p { margin: 4px 0; }
+/* The weekend overtime switch (issue #59): three choices and what a day costs. */
+.otbox { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 8px 0 2px; }
+.otlabel { font-weight: 600; font-size: 12.5px; }
+.otchoices { display: inline-flex; }
+.otbtn { border-color: var(--ink); margin-left: -1px; }
+.otbtn:first-child { margin-left: 0; }
+.otbtn.on { background: var(--ink); color: #fff; }
+.otcost { flex-basis: 100%; }
+.otlist .otrow { border-top: 1px solid var(--rule); padding: 6px 0 4px; }
+.otlist .otrow .otbox { margin-top: 2px; }
+.hud .otbox { border-top: 1px solid var(--rule); padding-top: 6px; margin-top: 6px; }
 /* The customer's answers to quotes sent in this review, and the shop's quote log (issue #48). */
 .answers { border: 1px solid var(--ink); border-left-width: 4px; background: var(--sheet); padding: 6px 10px; }
 .answers p { margin: 3px 0; }

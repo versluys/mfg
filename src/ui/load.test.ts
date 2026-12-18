@@ -1,7 +1,7 @@
 // The lanes and station states, on the real sim with Option A. Runs in node; no DOM.
 import { describe, expect, it } from 'vitest';
 import type { ShopView, Station } from '../shared/game';
-import { contrast, laneModel, offShift, stationLabel, stationState, textOn, weeksText } from './load';
+import { contrast, crewText, floorLight, laneModel, shiftNow, stationLabel, stationState, textOn, weeksText } from './load';
 import { FAMILY_COLORS } from './palette';
 import { createSource, type GameSource } from './source';
 
@@ -57,7 +57,8 @@ describe('laneModel', () => {
   });
 
   it('says there is no crew when work waits at a station nobody runs', () => {
-    const none: ShopView = { ...v, crew: { ...v.crew, bench: 0 } };
+    // A bench nobody runs, as the sim would report it: no crew and nobody on either shift.
+    const none: ShopView = { ...v, crew: { ...v.crew, bench: 0 }, labor: v.labor?.map(l => (l.station === 'bench' ? { ...l, dayShift: 0, secondShift: 0, wagesPerTurn: 0 } : l)) };
     expect(laneModel(none, st(none, 'bench')).weeks).toBeNull();
     expect(weeksText(null)).toBe('no crew');
   });
@@ -66,8 +67,8 @@ describe('laneModel', () => {
 describe('stationState', () => {
   it('on a weekday morning the bench is working on shift', () => {
     const v = wednesday().view();
-    expect(offShift(v.tick)).toBe(false);
-    expect(stationState(v, st(v, 'bench'))).toEqual({ text: 'working, on shift', working: true });
+    expect(floorLight(v)).toBe('day');
+    expect(stationState(v, st(v, 'bench'))).toEqual({ text: 'working, on shift', working: true, staffed: true });
     expect(stationState(v, st(v, 'printer')).working).toBe(true);
   });
 
@@ -76,11 +77,75 @@ describe('stationState', () => {
     g.step(64);
     const v = g.view();
     expect(v.tick).toBe(458);
-    expect(offShift(v.tick)).toBe(true);
+    expect(floorLight(v)).toBe('dark');
     expect(stationState(v, st(v, 'printer'))).toEqual({ text: 'running unattended', working: true });
     expect(v.lots.some(l => l.station === 'bench' && l.inWork)).toBe(true);
-    expect(stationState(v, st(v, 'bench'))).toEqual({ text: 'off shift', working: false });
-    expect(stationState(v, st(v, 'furnace')).text).toBe('empty, loads on shift');
+    expect(stationState(v, st(v, 'bench'))).toEqual({ text: 'off shift', working: false, staffed: false });
+    expect(stationState(v, st(v, 'furnace')).text).toBe('empty, loads when someone is in');
+  });
+});
+
+describe('shifts and overtime on the floor (issue #59)', () => {
+  /** Option A with a second machinist hired and everything released; the clock at Monday 00:00. */
+  function twoMachinists() {
+    const g = createSource(1);
+    expect(g.submit({ type: 'hire-operator', station: 'mill' })).toBeNull();
+    for (const j of g.view().jobs) g.submit({ type: 'release', job: j.id, lotSize: 12, platesPerLot: 1 });
+    g.submit({ type: 'end-turn' });
+    return g;
+  }
+
+  it('with a second machinist the evening is dimmed, not dark, and the mill is on its second shift', () => {
+    const g = twoMachinists();
+    g.step(10);
+    expect(floorLight(g.view())).toBe('day');
+    expect(shiftNow(g.view(), st(g.view(), 'mill'))).toBe('day');
+    g.step(8);
+    const v = g.view();
+    expect(v.tick).toBe(18);
+    expect(floorLight(v)).toBe('dim');
+    expect(shiftNow(v, st(v, 'mill'))).toBe('second');
+    expect(stationState(v, st(v, 'mill'))).toMatchObject({ staffed: true });
+    expect(stationState(v, st(v, 'mill')).text).toMatch(/second shift/);
+    expect(stationState(v, st(v, 'bench'))).toEqual({ text: 'off shift', working: false, staffed: false });
+    // The furnace can take a load while the machinist is in.
+    expect(stationState(v, st(v, 'furnace')).text).not.toBe('empty, loads when someone is in');
+    g.step(8);
+    expect(floorLight(g.view())).toBe('dark');
+    expect(shiftNow(g.view(), st(g.view(), 'mill'))).toBeNull();
+  });
+
+  it('without a second shift the same evening is dark', () => {
+    const g = createSource(1);
+    g.submit({ type: 'end-turn' });
+    g.step(18);
+    expect(floorLight(g.view())).toBe('dark');
+  });
+
+  it('Saturday overtime at the bench dims the floor for its hours and says overtime', () => {
+    const g = createSource(1);
+    g.submit({ type: 'end-turn' });
+    g.step(5 * 24 + 10);
+    expect(floorLight(g.view())).toBe('dark');
+    expect(g.submit({ type: 'set-overtime', station: 'bench', days: 1 })).toBeNull();
+    const v = g.view();
+    expect(floorLight(v)).toBe('dim');
+    expect(shiftNow(v, st(v, 'bench'))).toBe('overtime');
+    expect(stationState(v, st(v, 'bench'))).toEqual({ text: 'overtime, idle', working: false, staffed: true });
+    expect(floorLight(v, 5 * 24 + 17)).toBe('dark');
+    expect(floorLight(v, 6 * 24 + 10)).toBe('dark');
+  });
+
+  it('says who is on which shift in words', () => {
+    const g = createSource(1);
+    const v0 = g.view();
+    expect(crewText(v0, st(v0, 'mill'))).toBe('1 person on days');
+    expect(crewText(v0, st(v0, 'printer'))).toBe('runs unattended');
+    g.submit({ type: 'hire-operator', station: 'mill' });
+    g.submit({ type: 'hire-operator', station: 'bench' });
+    const v = g.view();
+    expect(crewText(v, st(v, 'mill'))).toBe('1 on days, 1 on the second shift');
+    expect(crewText(v, st(v, 'bench'))).toBe('2 people on days');
   });
 });
 

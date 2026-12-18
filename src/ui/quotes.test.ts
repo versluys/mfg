@@ -54,7 +54,8 @@ describe('the quote log', () => {
     expect(rows.map(r => r.won)).toEqual([false, false]);
     expect(rows[1]!.why).toBe('the price is more than it will pay');
     expect(rows[0]!.why).toMatch(/after its need day/);
-    expect(rows[1]!.customer).toBe('Hydraulic equipment builder');
+    // The customer's name as the view gives it, whatever the scenario calls the company.
+    expect(rows[1]!.customer).toBe(g.view().customers.find(c => c.id === rows[1]!.job.customer)!.name);
   });
 
   it('leaves the opening book out: only quotes the shop sent are in the log', () => {

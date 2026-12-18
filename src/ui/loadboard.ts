@@ -5,6 +5,7 @@
 // bottleneck. Rows are kept across updates so keyboard focus stays put while the clock runs.
 import type { ShopView, Station } from '../shared/game';
 import { SHIFT_DAYS, SHIFT_HOURS, SHIFT_START_HOUR } from '../sim';
+import { floorLight, type FloorLight } from './load';
 import { h, num } from './dom';
 import { laneModel, stationLabel, weeksText, type LaneModel } from './load';
 import { jobColor } from './palette';
@@ -62,13 +63,14 @@ export class LoadBoard {
   private rowsBox = h('div', { class: 'lrows' });
   private rows = new Map<string, Row>();
   private stationsKey = '';
+  private cells = DAYS.map(() => h('i', { class: 'wkd' }));
+  private weekKey = '';
 
   constructor(private onSelect: (id: string) => void) {
-    const s0 = (SHIFT_START_HOUR / 24) * 100, sw = (SHIFT_HOURS / 24) * 100;
-    const cells = DAYS.map((_, i) => h('i', { class: 'wkd' }, i < SHIFT_DAYS ? h('i', { class: 'wks', style: `left:${s0.toFixed(2)}%;width:${sw.toFixed(2)}%` }) : null));
+    const cells = this.cells;
     this.el = h('section', { class: 'panel loadboard', 'aria-label': 'Load board' },
       h('h2', {}, 'Load board'),
-      h('div', { class: 'week', title: `This week. Light: the day shift, weekdays ${SHIFT_START_HOUR}:00 to ${SHIFT_START_HOUR + SHIFT_HOURS}:00, ${SHIFT_DAYS * SHIFT_HOURS} of the week\u2019s 168 hours. Dark: off shift, when only a machine that runs unattended works. The marker is now.` },
+      h('div', { class: 'week', title: `This week. Light: the day shift, weekdays ${SHIFT_START_HOUR}:00 to ${SHIFT_START_HOUR + SHIFT_HOURS}:00, ${SHIFT_DAYS * SHIFT_HOURS} of the week\u2019s 168 hours. Half light: a second shift or weekend overtime, when someone is in. Dark: off shift, when only a machine that runs unattended works. The marker is now.` },
         h('div', { class: 'wkcells' }, cells, this.now),
         h('div', { class: 'wkdays num', 'aria-hidden': 'true' }, DAYS.map(d => h('span', {}, d)))),
       h('div', { class: 'lhead', title: 'Work in front of each station, in weeks of its own hours. Solid: waiting now, one block per lot. Hatched: coming back from lots already released.' },
@@ -76,7 +78,32 @@ export class LoadBoard {
       this.rowsBox);
   }
 
+  /**
+   * The week strip: for each hour of the week, light on the day shift, half light when someone is in
+   * on a second shift or overtime, dark when nobody is. Asked of the sim's calendar, hour by hour.
+   */
+  private drawWeek(view: ShopView): void {
+    const key = view.stations.map(st => `${st.id}:${view.crew[st.id] ?? 0}:${view.overtime?.[st.id] ?? 0}`).join('|');
+    if (key === this.weekKey) return;
+    this.weekKey = key;
+    this.cells.forEach((cell, day) => {
+      const blocks: HTMLElement[] = [];
+      let from = 0;
+      let kind: FloorLight = 'dark';
+      const close = (to: number): void => {
+        if (kind !== 'dark' && to > from) blocks.push(h('i', { class: kind === 'dim' ? 'wks dim' : 'wks', style: `left:${((from / 24) * 100).toFixed(2)}%;width:${(((to - from) / 24) * 100).toFixed(2)}%` }));
+      };
+      for (let hour = 0; hour < 24; hour++) {
+        const k = floorLight(view, day * 24 + hour);
+        if (k !== kind) { close(hour); from = hour; kind = k; }
+      }
+      close(24);
+      cell.replaceChildren(...blocks);
+    });
+  }
+
   update(view: ShopView, selected: string | null): void {
+    this.drawWeek(view);
     this.now.style.left = `${(((view.tick % 168) + 168) % 168 / 168 * 100).toFixed(2)}%`;
     const stations = view.stations.filter(st => st.kind !== 'outside');
     const sk = stations.map(st => st.id).join('|');

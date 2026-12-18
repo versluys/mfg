@@ -5,7 +5,8 @@
 // there change, so a button keeps its focus while the clock runs. Every change goes out as a move.
 import type { ShopMove, ShopView } from '../shared/game';
 import { h, num, pct } from './dom';
-import { laneModel, lotHours, stationLabel, stationState, weeksText } from './load';
+import { crewText, laneModel, lotHours, stationLabel, stationState, weeksText } from './load';
+import { overtimeKey, overtimeSwitch } from './overtime';
 import { laneKey, laneMarks, laneScale, laneTitle } from './loadboard';
 import { jobColor, partsNoun } from './palette';
 import { BN_TIP } from './panels';
@@ -21,6 +22,8 @@ export class StationHud {
   private say = h('p', { class: 'hudsay' });
   private queue = h('div', { class: 'hudqueue' });
   private extra = h('div', {});
+  private ot = h('div', {});
+  private otKey = '';
   private id: string | null = null;
   private headKey = '';
   private laneK = '';
@@ -32,7 +35,7 @@ export class StationHud {
         h('button', { type: 'button', class: 'mini wide hudclose', title: 'Close (Esc)', 'aria-label': 'Close the station panel', onclick: onClose }, 'Close')),
       this.sub,
       h('div', { class: 'hudlane' }, laneScale(), this.lane),
-      this.say, this.queue, this.extra);
+      this.say, this.queue, this.extra, this.ot);
     // A click inside the panel is not a click on the floor behind it.
     this.el.addEventListener('click', e => e.stopPropagation());
   }
@@ -42,13 +45,21 @@ export class StationHud {
     const st = view.stations.find(x => x.id === id);
     if (!st) return false;
     let resized = false;
-    if (id !== this.id) { this.id = id; this.headKey = ''; this.laneK = ''; this.rowsKey = ''; resized = true; }
+    if (id !== this.id) { this.id = id; this.headKey = ''; this.laneK = ''; this.rowsKey = ''; this.otKey = '~'; resized = true; }
+    // The overtime switch works while the clock runs, so it lives here as well as in the week review.
+    const ok = overtimeKey(view, id);
+    if (ok !== this.otKey) {
+      this.otKey = ok;
+      const box = overtimeSwitch(view, st, this.submit);
+      this.ot.replaceChildren(...(box ? [box] : []));
+      resized = true;
+    }
     const m = laneModel(view, st);
     const state = stationState(view, st);
     const isBn = view.bottleneck === id;
     const crew = view.crew[id] ?? 0;
 
-    const hk = `${st.name}|${isBn}|${state.text}|${crew}|${m.cap}`;
+    const hk = `${st.name}|${isBn}|${state.text}|${crew}|${m.cap}|${crewText(view, st)}`;
     if (hk !== this.headKey) {
       this.headKey = hk;
       this.title.textContent = stationLabel(st, true);
@@ -56,7 +67,7 @@ export class StationHud {
       this.el.setAttribute('aria-label', st.name);
       this.pill.hidden = !isBn;
       this.el.classList.toggle('isbn', isBn);
-      const who = st.needsOperator ? `${crew} ${crew === 1 ? 'person' : 'people'}, ${m.cap} h a week` : `unattended, ${m.cap} h a week`;
+      const who = st.needsOperator ? `${crewText(view, st)}, ${m.cap} h a week` : `unattended, ${m.cap} h a week`;
       const text = `${stationLabel(st)}: ${state.text}`;
       this.sub.textContent = text;
       this.sub.title = `${st.name}. ${who}.`;

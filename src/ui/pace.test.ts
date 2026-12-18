@@ -2,7 +2,7 @@
 // than the hours outside it. Runs in node; no DOM.
 import { describe, expect, it } from 'vitest';
 import { TICKS_PER_WEEK } from '../shared/game';
-import { inLoadWindow } from '../sim/index';
+import { inLoadWindow, staffedAt } from '../sim/index';
 import { OFF_SHIFT_SECONDS_PER_HOUR, OFF_SHIFT_SHARE, ON_SHIFT_SECONDS_PER_HOUR, SECONDS_PER_WEEKDAY, advance, secondsForHour } from './pace';
 import { createSource } from './source';
 
@@ -121,6 +121,49 @@ describe('a frame that crosses a shift boundary', () => {
     const due = advance(0, friday4pm, 64 * OFF + 0.001, 1);
     expect(due.hours).toBe(64);
     expect(advance(due.carried, friday4pm + 64, ON - 0.01, 1).hours).toBe(0);
+  });
+});
+
+describe('a second shift or overtime runs at the day-shift pace (issue #59)', () => {
+  /** Run 24 game hours from a tick, frame by frame, with `working` marking the staffed hours. */
+  function day(fromTick: number, working: (t: number) => boolean): number {
+    let tick = fromTick, carried = 0, total = 0;
+    while (tick < fromTick + 24) {
+      const due = advance(carried, tick, FRAME, 1, working);
+      carried = due.carried;
+      tick += due.hours;
+      total += FRAME;
+    }
+    return total;
+  }
+
+  it('a weekday with someone in until midnight: 16 hours at the day pace and 8 at the fast one', () => {
+    const second = (t: number) => t % 24 >= 16;
+    expect(secondsForHour(MONDAY + 18, second)).toBe(ON_SHIFT_SECONDS_PER_HOUR);
+    expect(secondsForHour(MONDAY + 3, second)).toBe(OFF_SHIFT_SECONDS_PER_HOUR);
+    const want = 16 * ON_SHIFT_SECONDS_PER_HOUR + 8 * OFF_SHIFT_SECONDS_PER_HOUR;
+    expect(want).toBeCloseTo(61.07, 2);
+    expect(Math.abs(day(MONDAY, second) - want)).toBeLessThan(0.05);
+  });
+
+  it('a Saturday with overtime 08:00 to 16:00 takes as long as a weekday', () => {
+    const saturday = (t: number) => t >= SATURDAY + 8 && t < SATURDAY + 16;
+    expect(Math.abs(day(SATURDAY, saturday) - 45)).toBeLessThan(0.05);
+    expect(Math.abs(day(SATURDAY, () => false) - 28.93)).toBeLessThan(0.05);
+  });
+
+  it('the day shift keeps its pace whatever the roster says', () => {
+    expect(secondsForHour(MONDAY + 9, () => false)).toBe(ON_SHIFT_SECONDS_PER_HOUR);
+  });
+
+  it('follows the sim\u2019s calendar for a real roster: a second machinist slows the evening', () => {
+    const g = createSource(1);
+    const before = g.view();
+    g.submit({ type: 'hire-operator', station: 'mill' });
+    const after = g.view();
+    expect(secondsForHour(MONDAY + 18, t => staffedAt(before, t))).toBe(OFF_SHIFT_SECONDS_PER_HOUR);
+    expect(secondsForHour(MONDAY + 18, t => staffedAt(after, t))).toBe(ON_SHIFT_SECONDS_PER_HOUR);
+    expect(secondsForHour(MONDAY + 2, t => staffedAt(after, t))).toBe(OFF_SHIFT_SECONDS_PER_HOUR);
   });
 });
 
