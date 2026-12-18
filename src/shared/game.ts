@@ -91,6 +91,9 @@ export interface PartFamily {
   material?: string;
   /** Material bought when a job is released, per part. */
   materialCostPerPart: Usd;
+  /** Parts of this family on one build plate. Work is released in whole plates (Eric, Dec 17).
+   *  Optional for families with no plate, which release by part count. */
+  partsPerPlate?: number;
   route: RouteStep[];
 }
 
@@ -260,7 +263,10 @@ export interface StartingShop {
 /** Moves the player can make in Phase 1. 'end-turn' ends a week review and resumes the clock. */
 export type ShopMove =
   | { type: 'quote'; offer: JobId; pricePerPart: Usd; promiseDay: Day }
-  | { type: 'release'; job: JobId; lotSize: number }
+  /** Release a job's material and work to the floor in lots (Eric, Dec 17: release in build plates).
+   *  When platesPerLot is set and the family has partsPerPlate, the sim uses platesPerLot x partsPerPlate
+   *  parts per lot and ignores lotSize. lotSize alone is for families with no plate. */
+  | { type: 'release'; job: JobId; lotSize: number; platesPerLot?: number }
   | { type: 'set-sampling'; station: StationId; share: number }
   | { type: 'reorder-queue'; station: StationId; lots: LotId[] }
   | { type: 'buy-station'; station: Station }
