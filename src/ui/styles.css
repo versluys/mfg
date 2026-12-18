@@ -310,6 +310,12 @@ footer .tapkeys { display: none; }
 .quoteform input { width: 96px; font: 14px var(--tech); padding: 4px 6px; border: 1px solid var(--rule); background: #fff; }
 .quoteform .primary { margin-left: 0; }
 .result p { margin: 4px 0; }
+/* The customer's answers to quotes sent in this review, and the shop's quote log (issue #48). */
+.answers { border: 1px solid var(--ink); border-left-width: 4px; background: var(--sheet); padding: 6px 10px; }
+.answers p { margin: 3px 0; }
+.quotelog tr.lost td { color: var(--ink-2); }
+.tbl td.answer { font-size: 12px; }
+.quote h2 { margin-top: 6px; }
 .nowrap { white-space: nowrap; }
 
 /* Tap-to-open definitions (tips.ts). */

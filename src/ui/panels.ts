@@ -113,7 +113,11 @@ export function jobsPanel(view: ShopView, submit: Submit): HTMLElement {
     const fam = view.families.find(f => f.id === job.family);
     const lots = view.lots.filter(l => l.job === job.id);
     let where: Node | string = '';
-    if (job.status === 'shipped') where = `shipped day ${job.shippedDay}`;
+    if (job.status === 'shipped') {
+      const owed = view.receivables.find(r => r.job === job.id);
+      const cust = view.customers.find(c => c.id === job.customer)?.name ?? job.customer;
+      where = `shipped day ${job.shippedDay}` + (owed ? `. ${cust} owes ${usd(owed.amount)}, due day ${owed.dueDay}` : '');
+    }
     else if (job.status === 'won') where = releaseBox(view, job.id, submit);
     else {
       const steps = fam?.route.length ?? 0;

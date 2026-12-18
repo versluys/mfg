@@ -1,6 +1,7 @@
 // The week review: the clock stops at the end of each week. Three tabs: what happened (numbers, no
 // advice), the quote desk (cost buildup from the shop's own hours, yield and queues, with the cash
-// timing of the job), and upgrades. Continue resumes the clock. On a phone the review fills the
+// timing of the job; quotes are sent here and answered at once), and upgrades. The review also keeps
+// the shop's quote log and lists what customers owe. Continue resumes the clock. On a phone the review fills the
 // screen, the tabs span its width, a Floor button hides it to look at the shop, and wide tables
 // stack one row per card (styles.css, .tbl.stack).
 import type { LedgerKind, ShopMove, Station, ShopView } from '../shared/game';
@@ -8,8 +9,9 @@ import { cashTimeline } from './cash-timeline';
 import { annotate, h, num, pct, stacked, term, usd } from './dom';
 import { isCompact } from './layout';
 import { BN_TIP, EMPTY_BOOK, emptyBook } from './panels';
-import { shortName } from './palette';
+import { partsNoun, shortName } from './palette';
 import { estimateQuote, weeklyHours } from './quote-math';
+import { noteAnswers, owedRows, quoteRows, type QuoteAnswer } from './quotes';
 
 type Submit = (m: ShopMove) => void;
 export type ReviewTab = 'summary' | 'quote' | 'upgrades';
@@ -19,6 +21,8 @@ export interface ReviewState {
   offer: string | null;
   price: string;
   promise: string;
+  /** The customer's answer to each quote the shop has sent, by job id. */
+  answers: Record<string, QuoteAnswer>;
 }
 
 const KIND_LABEL: Record<LedgerKind, string> = {
@@ -32,6 +36,7 @@ function chartWidth(): number {
 }
 
 export function review(view: ShopView, rs: ReviewState, submit: Submit, onContinue: () => void, rerender: () => void, onHide: () => void): HTMLElement {
+  noteAnswers(view, rs.answers);
   const tabs: [ReviewTab, string, string][] = [['summary', 'What happened', 's'], ['quote', 'Quote desk', 'q'], ['upgrades', 'Upgrades', 'u']];
   const tabBar = h('div', { class: 'tabs', role: 'tablist' }, tabs.map(([id, label, key]) =>
     h('button', {
@@ -39,7 +44,7 @@ export function review(view: ShopView, rs: ReviewState, submit: Submit, onContin
       title: `${label} (${key.toUpperCase()})`, onclick: () => { rs.tab = id; rerender(); },
     }, label, h('kbd', {}, key.toUpperCase()))));
 
-  const body = rs.tab === 'summary' ? summary(view) : rs.tab === 'quote' ? quoteDesk(view, rs, submit, rerender) : upgrades(view, submit);
+  const body = rs.tab === 'summary' ? summary(view, rs) : rs.tab === 'quote' ? quoteDesk(view, rs, submit, rerender) : upgrades(view, submit);
   const title = view.tick === 0 ? 'Week 1, before the clock starts' : `End of week ${view.turn - 1}`;
   return h('div', { class: 'review', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
     h('header', {},
@@ -53,14 +58,52 @@ export function review(view: ShopView, rs: ReviewState, submit: Submit, onContin
     h('div', { class: 'reviewbody' }, body));
 }
 
-function summary(view: ShopView): HTMLElement {
+/** The shop's quote log as a table: every quote sent, or only those sent in one review. */
+function quoteLog(view: ShopView, rs: ReviewState, turn?: number): HTMLElement | null {
+  const rows = quoteRows(view, rs.answers, turn);
+  if (rows.length === 0) return null;
+  return stacked(h('table', { class: 'tbl stack quotelog' },
+    h('thead', {}, h('tr', {}, h('th', {}, 'Quote'), h('th', {}, 'Customer'), h('th', {}, 'Parts'), h('th', { class: 'num' }, 'Price each'), h('th', { class: 'num' }, 'Promised'), h('th', { class: 'num' }, 'Needed'), turn === undefined ? h('th', { class: 'num' }, 'Sent') : null, h('th', {}, 'Answer'))),
+    h('tbody', {}, rows.map(r => {
+      const fam = view.families.find(f => f.id === r.job.family);
+      return h('tr', { class: r.won ? 'won' : 'lost' },
+        h('td', { class: 'nowrap' }, r.job.id),
+        h('td', {}, r.customer),
+        h('td', {}, `${r.job.quantity} ${partsNoun(fam, r.job.quantity)}`),
+        h('td', { class: 'num' }, usd(r.job.pricePerPart)),
+        h('td', { class: 'num' }, `day ${r.job.promiseDay}`),
+        h('td', { class: 'num' }, r.job.needDay === undefined ? '' : `day ${r.job.needDay}`),
+        turn === undefined ? h('td', { class: 'num' }, `week ${r.turn}`) : null,
+        h('td', { class: 'answer' }, h('strong', {}, r.won ? 'Won' : 'Lost'), r.won ? '' : `: ${r.why}`));
+    }))));
+}
+
+/** What customers owe the shop: who, for which job, how much, and the day it is due. */
+function owedTable(view: ShopView): HTMLElement {
+  const rows = owedRows(view);
+  if (rows.length === 0) return h('p', { class: 'muted' }, 'Nothing is owed to the shop.');
+  return stacked(h('table', { class: 'tbl stack owed' },
+    h('thead', {}, h('tr', {}, h('th', {}, 'Customer'), h('th', {}, 'Job'), h('th', { class: 'num' }, 'Shipped'), h('th', { class: 'num' }, 'Amount'), h('th', { class: 'num', title: 'Customers pay 30 days after the job ships' }, 'Due'))),
+    h('tbody', {}, rows.map(r => h('tr', {},
+      h('td', {}, r.customer),
+      h('td', { class: 'nowrap' }, r.job),
+      h('td', { class: 'num' }, r.shippedDay === undefined ? '' : `day ${r.shippedDay}`),
+      h('td', { class: 'num' }, usd(r.amount)),
+      h('td', { class: 'num' }, `day ${r.dueDay}`, h('br'), h('span', { class: 'small muted' }, r.inDays > 0 ? `in ${r.inDays} d` : 'today'))))),
+    h('tfoot', {}, h('tr', { class: 'total' }, h('td', { colspan: 3 }, 'Total owed'), h('td', { class: 'num' }, usd(rows.reduce((a, r) => a + r.amount, 0))), h('td', {})))));
+}
+
+function summary(view: ShopView, rs: ReviewState): HTMLElement {
   const last = view.turn - 1;
+  const answered = quoteLog(view, rs, last);
   const byKind = new Map<LedgerKind, number>();
   for (const e of view.ledger.filter(x => x.turn === last)) byKind.set(e.kind, (byKind.get(e.kind) ?? 0) + e.amount);
   const net = [...byKind.values()].reduce((a, b) => a + b, 0);
   const hasForward = view.loads.some(l => l.forwardHours !== undefined);
   return h('div', { class: 'cols' },
     h('section', { class: 'col' },
+      answered ? h('h2', {}, `Quotes sent at the week ${last} review`) : null,
+      answered,
       h('h2', {}, view.tick === 0 ? 'Opening position' : 'What happened'),
       emptyBook(view) ? h('p', { class: 'emptybook' }, EMPTY_BOOK) : null,
       view.lastTurnEvents.length
@@ -90,8 +133,9 @@ function summary(view: ShopView): HTMLElement {
       h('table', { class: 'tbl narrow' },
         h('tbody', {},
           [...byKind.entries()].map(([k, v]) => h('tr', {}, h('td', {}, KIND_LABEL[k]), h('td', { class: 'num' }, usd(v)))),
-          h('tr', { class: 'total' }, h('td', {}, 'Net'), h('td', { class: 'num' }, usd(net))),
-          h('tr', {}, h('td', {}, 'Owed to the shop'), h('td', { class: 'num' }, usd(view.receivables.reduce((a, r) => a + r.amount, 0)))))),
+          h('tr', { class: 'total' }, h('td', {}, 'Net'), h('td', { class: 'num' }, usd(net))))),
+      h('h2', {}, 'Owed to the shop'),
+      owedTable(view),
       h('h2', {}, 'Customers'),
       h('table', { class: 'tbl narrow' }, h('tbody', {}, view.customers.map(c =>
         h('tr', {}, h('td', {}, c.name), h('td', { class: 'num', title: 'Share of recent deliveries on time with no reported escapes' }, `delivery score ${pct(c.deliveryScore)}`)))))));
@@ -112,9 +156,17 @@ function quoteDesk(view: ShopView, rs: ReviewState, submit: Submit, rerender: ()
     h('span', { class: 'small muted' }, `needed day ${o.needDay}, closes end of week ${o.expiresTurn}`));
   }) : h('p', { class: 'muted' }, 'No open offers this week.'));
 
-  if (!offer) return h('div', { class: 'quote' }, list, h('div', {}), h('div', { class: 'span' }, cashTimeline(view, chartWidth(), 200)));
+  // Answers to the quotes sent in this review, in the sim's words, and the whole log below the desk.
+  const now = quoteRows(view, rs.answers, view.turn);
+  const answers = now.length
+    ? h('div', { class: 'span answers', role: 'status' }, now.map(r => h('p', { class: r.won ? 'won' : 'lost' }, h('strong', {}, r.won ? 'Won. ' : 'Lost. '), rs.answers[r.job.id]?.text ?? '')))
+    : null;
+  const logTable = quoteLog(view, rs);
+  const log = logTable ? h('div', { class: 'span' }, h('h2', {}, 'Quotes sent'), logTable) : null;
+
+  if (!offer) return h('div', { class: 'quote' }, answers, list, h('div', {}), log, h('div', { class: 'span' }, cashTimeline(view, chartWidth(), 200)));
   const est = estimateQuote(view, offer.family, offer.quantity);
-  if (!est) return h('div', { class: 'quote' }, list);
+  if (!est) return h('div', { class: 'quote' }, answers, list, h('div', {}), log);
 
   const table = stacked(h('table', { class: 'tbl buildup stack' },
     h('thead', {}, h('tr', {},
@@ -147,7 +199,7 @@ function quoteDesk(view: ShopView, rs: ReviewState, submit: Submit, rerender: ()
   const refresh = () => {
     rs.price = priceIn.value; rs.promise = promiseIn.value;
     const price = Number(priceIn.value), promise = Number(promiseIn.value);
-    const ok = priceIn.value !== '' && promiseIn.value !== '' && price > 0 && promise >= view.day;
+    const ok = priceIn.value !== '' && promiseIn.value !== '' && price > 0 && Number.isInteger(promise) && promise >= view.day;
     send.disabled = !ok;
     result.replaceChildren();
     if (priceIn.value !== '' && price > 0) {
@@ -170,7 +222,9 @@ function quoteDesk(view: ShopView, rs: ReviewState, submit: Submit, rerender: ()
   });
   refresh();
 
+  const wages = -view.ledger.filter(e => e.turn === view.turn - 1 && e.kind === 'labor').reduce((a, e) => a + e.amount, 0);
   return h('div', { class: 'quote' },
+    answers,
     list,
     h('div', {},
       table,
@@ -179,7 +233,10 @@ function quoteDesk(view: ShopView, rs: ReviewState, submit: Submit, rerender: ()
         h('label', {}, 'Promise day ', promiseIn),
         send),
       result,
-      h('p', { class: 'small muted' }, 'Rates are weekly cost over weekly hours. Material is paid on release; the customer pays ', term('net-30'), ' after delivery.')),
+      h('p', { class: 'small muted' }, 'Rates are each station\u2019s weekly cost over its weekly hours. ',
+        `Wages${wages > 0 ? ` (${usd(wages)} last week)` : ''} and overhead (${usd(view.overheadPerTurn)} a week) are not in this cost. `,
+        'Material is paid on release; the customer pays ', term('net-30'), ' after delivery. A quote is answered at once and an offer takes one quote.')),
+    log,
     timelineBox);
 }
 
