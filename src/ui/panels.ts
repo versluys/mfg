@@ -7,6 +7,13 @@ import { rateOf, weeklyHours } from './quote-math';
 
 type Submit = (m: ShopMove) => void;
 
+/** True when the game has no jobs and no offers at all, so there is nothing to release or quote. */
+export function emptyBook(view: ShopView): boolean {
+  return view.jobs.length === 0 && view.offers.length === 0;
+}
+
+export const EMPTY_BOOK = 'No jobs and no offers. The starting shop\u2019s opening book is empty in this build, so there is nothing to release or quote and the shop will sit idle while the clock runs.';
+
 export function inspectorKey(view: ShopView, id: string | null): string {
   const lots = view.lots.filter(l => l.station === id).map(l => l.id).join(',');
   const st = view.stations.find(x => x.id === id);
@@ -53,7 +60,7 @@ export function inspector(view: ShopView, id: string | null, submit: Submit): HT
     h('dl', { class: 'facts' },
       h('dt', {}, 'Crew'), h('dd', {}, st.needsOperator ? `${crew} ${crew === 1 ? 'person' : 'people'}, ${st.hoursPerTurn} h a week each on one shift` : 'runs unattended'),
       h('dt', {}, 'Hours a week'), h('dd', {}, `${cap} h`),
-      h('dt', {}, 'Setup'), h('dd', {}, `${st.setupHours} h on a change of part family`),
+      h('dt', {}, 'Setup'), h('dd', {}, `${st.setupHours} h on a change of ${st.setupOn === 'material' ? 'material' : 'part family'}`),
       st.cycleHours ? [h('dt', {}, 'Batch'), h('dd', {}, `${st.batchSize} parts per ${st.cycleHours} h cycle`)] : null,
       h('dt', {}, 'Cost'), h('dd', {}, `${usd(st.costPerTurn)} a week = ${usd(rate)} per available hour`),
       h('dt', {}, 'Queue'), h('dd', {}, `${num(q)} h in ${lots.length} lot${lots.length === 1 ? '' : 's'} ${cap > 0 ? ` = ${num(q / cap, 2)} weeks of its hours` : ''}`),
@@ -87,7 +94,6 @@ export function jobsKey(view: ShopView): string {
 
 export function jobsPanel(view: ShopView, submit: Submit): HTMLElement {
   const open = view.jobs.filter(j => j.status !== 'paid' && j.status !== 'lost' && j.status !== 'quoted');
-  const order = view.families[0]?.route.length ?? 0;
   const rows = open.map(job => {
     const fam = view.families.find(f => f.id === job.family);
     const lots = view.lots.filter(l => l.job === job.id);
@@ -99,9 +105,11 @@ export function jobsPanel(view: ShopView, submit: Submit): HTMLElement {
         size,
         h('button', { type: 'button', class: 'mini wide', title: `Release ${job.id}: material is paid now`, onclick: () => submit({ type: 'release', job: job.id, lotSize: Math.max(1, Number(size.value) || job.quantity) }) }, 'Release'));
     } else {
+      const steps = fam?.route.length ?? 0;
       where = lots.map(l => {
+        if (l.step >= steps) return `${l.quantity} through all ${steps} steps, not shipped`;
         const st = view.stations.find(x => x.id === l.station);
-        return `${l.quantity} at ${st?.name ?? 'outside'} (step ${l.step + 1} of ${order})`;
+        return `${l.quantity} at ${st?.name ?? 'an outside process'} (step ${l.step + 1} of ${steps})`;
       }).join('; ');
     }
     const left = job.promiseDay - view.day;
@@ -116,5 +124,5 @@ export function jobsPanel(view: ShopView, submit: Submit): HTMLElement {
     h('h2', {}, 'Jobs'),
     rows.length
       ? h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, h('th', {}, 'Job'), h('th', {}, 'Parts'), h('th', { class: 'num' }, 'Promise'), h('th', {}, 'Where'))), h('tbody', {}, rows))
-      : h('p', { class: 'muted' }, 'No open jobs.'));
+      : h('p', { class: emptyBook(view) ? 'emptybook' : 'muted' }, emptyBook(view) ? EMPTY_BOOK : 'No open jobs.'));
 }

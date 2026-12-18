@@ -36,7 +36,9 @@ button:focus-visible, [tabindex]:focus-visible, input:focus-visible { outline: 2
 
 footer { height: 26px; display: flex; align-items: center; gap: 10px; padding: 0 16px; color: var(--muted); font-size: 11px; border-top: 1px solid var(--line); background: var(--panel); }
 footer .keys { margin-left: auto; }
-.standin { background: #fff3cd; color: #7a5b00; border-radius: 3px; padding: 0 6px; }
+.notice { display: none; }
+.notice.on { display: block; position: fixed; top: 54px; left: 50%; transform: translateX(-50%); z-index: 20; max-width: 640px; background: #fff3cd; color: #5c4500; border: 1px solid #e6cf7a; border-radius: 4px; padding: 6px 12px; box-shadow: 0 2px 8px rgba(0,0,0,.15); }
+.emptybook { background: #fff3cd; color: #5c4500; border: 1px solid #e6cf7a; border-radius: 4px; padding: 6px 10px; }
 
 /* Floor */
 .floor text { font-size: 11px; fill: var(--ink); }

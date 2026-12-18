@@ -75,8 +75,9 @@ export function estimateQuote(view: ShopView, familyId: string, quantity: number
       cost = Math.ceil(partsIn) * station.outside.pricePerPart;
       outsideDays = station.outside.leadTurns * 7;
     } else if (station) {
-      hours = station.cycleHours !== undefined && station.batchSize > 1
-        ? station.setupHours + Math.ceil(partsIn / station.batchSize) * station.cycleHours
+      const perLoad = Math.max(1, step.partsPerLoad ?? station.batchSize);
+      hours = station.cycleHours !== undefined
+        ? station.setupHours + Math.ceil(partsIn / perLoad) * station.cycleHours
         : station.setupHours + partsIn * step.hoursPerPart;
       cost = hours * rate;
       if (step.onDefect === 'rework' && step.baseDefectRate > 0) {

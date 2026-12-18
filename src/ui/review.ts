@@ -4,6 +4,7 @@
 import type { LedgerKind, ShopMove, Station, ShopView } from '../shared/game';
 import { cashTimeline } from './cash-timeline';
 import { annotate, h, num, pct, term, usd } from './dom';
+import { EMPTY_BOOK, emptyBook } from './panels';
 import { estimateQuote, weeklyHours } from './quote-math';
 
 type Submit = (m: ShopMove) => void;
@@ -30,9 +31,10 @@ export function review(view: ShopView, rs: ReviewState, submit: Submit, onContin
     }, label, h('kbd', {}, key.toUpperCase()))));
 
   const body = rs.tab === 'summary' ? summary(view) : rs.tab === 'quote' ? quoteDesk(view, rs, submit, rerender) : upgrades(view, submit);
-  return h('div', { class: 'review', role: 'dialog', 'aria-modal': 'true', 'aria-label': `End of week ${view.turn - 1}` },
+  const title = view.tick === 0 ? 'Week 1, before the clock starts' : `End of week ${view.turn - 1}`;
+  return h('div', { class: 'review', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
     h('header', {},
-      h('h1', {}, `End of week ${view.turn - 1}`),
+      h('h1', {}, title),
       h('span', { class: 'muted' }, `Day ${view.day}. Cash ${usd(view.cash)}.`),
       tabBar,
       h('button', { type: 'button', class: 'primary', id: 'continue', title: 'Resume the clock (Enter)', onclick: onContinue }, 'Continue', h('kbd', {}, 'Enter'))),
@@ -46,10 +48,15 @@ function summary(view: ShopView): HTMLElement {
   const net = [...byKind.values()].reduce((a, b) => a + b, 0);
   return h('div', { class: 'cols' },
     h('section', { class: 'col' },
-      h('h2', {}, 'What happened'),
-      h('ul', { class: 'events' }, view.lastTurnEvents.map(e => h('li', {}, annotate(e))))),
+      h('h2', {}, view.tick === 0 ? 'Opening position' : 'What happened'),
+      emptyBook(view) ? h('p', { class: 'emptybook' }, EMPTY_BOOK) : null,
+      view.lastTurnEvents.length
+        ? h('ul', { class: 'events' }, view.lastTurnEvents.map(e => h('li', {}, annotate(e))))
+        : h('p', { class: 'muted' }, view.tick === 0
+          ? `Cash ${usd(view.cash)}. ${view.jobs.length} jobs, ${view.offers.length} offers. The clock has not run yet.`
+          : 'No events.')),
     h('section', { class: 'col' },
-      h('h2', {}, 'Stations last week'),
+      h('h2', {}, view.tick === 0 ? 'Stations' : 'Stations last week'),
       h('table', { class: 'tbl' },
         h('thead', {}, h('tr', {}, h('th', {}, 'Station'), h('th', { class: 'num' }, 'Crew'), h('th', { class: 'num' }, 'Hours a week'), h('th', { class: 'num', title: 'Share of last week\u2019s available hours spent working' }, 'Busy last week'), h('th', { class: 'num' }, 'Queue now'), h('th', { class: 'num' }, 'Weeks of work'))),
         h('tbody', {}, view.stations.map(st => {
@@ -64,7 +71,7 @@ function summary(view: ShopView): HTMLElement {
             h('td', { class: 'num' }, `${num(l?.queueHours ?? 0)} h`),
             h('td', { class: `num${weeks > 1 ? ' over' : ''}` }, num(weeks, 2)));
         }))),
-      h('h2', {}, `Cash in week ${last}`),
+      h('h2', {}, last > 0 ? `Cash in week ${last}` : 'Cash'),
       h('table', { class: 'tbl narrow' },
         h('tbody', {},
           [...byKind.entries()].map(([k, v]) => h('tr', {}, h('td', {}, KIND_LABEL[k]), h('td', { class: 'num' }, usd(v)))),
@@ -101,7 +108,7 @@ function quoteDesk(view: ShopView, rs: ReviewState, submit: Submit, rerender: ()
       h('th', { class: 'num', title: 'Days behind today\u2019s queue at this station' }, 'Wait d'), h('th', { class: 'num', title: 'Days of this station\u2019s hours the job uses' }, 'Work d'),
       h('th', { class: 'num', title: 'Defect rate at light load with no recent setup. The sim raises it with load and changeovers.' }, 'Base defect'))),
     h('tbody', {}, est.steps.map(st => h('tr', { class: view.bottleneck === st.station?.id ? 'bn' : '' },
-      h('td', {}, `${st.index + 1}. ${st.step.process}`),
+      h('td', {}, `${st.index + 1}. ${st.step.label ?? st.step.process}`),
       h('td', {}, st.station ? annotate(st.station.name) : 'none'),
       h('td', { class: 'num' }, num(st.partsIn)),
       h('td', { class: 'num' }, num(st.hours + st.reworkHours), st.reworkHours ? h('span', { class: 'small muted', title: 'Includes expected rework hours' }, ` (${num(st.reworkHours)} rework)`) : null),
