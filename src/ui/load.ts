@@ -3,7 +3,7 @@
 // hour, and short names. Everything is read from the ShopView or asked of the sim's own calendar.
 // No game rules here, and nothing the view does not already show.
 import type { Lot, ShopView, Station } from '../shared/game';
-import { hoursAvailable, inLoadWindow } from '../sim';
+import { canLoadAt, hoursAvailable, inLoadWindow, personHours, staffedAt, stationHoursFor } from '../sim';
 import { shortName } from './palette';
 import { weeklyHours } from './quote-math';
 
@@ -58,6 +58,8 @@ export interface StationState {
   text: string;
   /** True when it has a lot in hand and hours to work it in this hour. */
   working: boolean;
+  /** True when its people are in this hour, working or not. Absent for stations that need nobody. */
+  staffed?: boolean;
 }
 
 /** What a station is doing in the hour that starts at view.tick, asked of the sim's calendar. */
@@ -65,17 +67,34 @@ export function stationState(view: ShopView, st: Station): StationState {
   if (st.kind === 'outside') return { text: 'outside the shop', working: false };
   const inWork = view.lots.some(l => l.station === st.id && l.inWork);
   if (st.cycleHours !== undefined) {
-    return { text: inWork ? 'cycle running' : inLoadWindow(view.tick) ? 'empty' : 'empty, loads on shift', working: inWork };
+    return { text: inWork ? 'cycle running' : canLoadAt(view, view.tick) ? 'empty' : 'empty, loads when someone is in', working: inWork };
   }
   if (!st.needsOperator) return { text: inWork ? 'running unattended' : 'idle, unattended', working: inWork && hoursAvailable(st, view.tick) > 0 };
   if ((view.crew[st.id] ?? 0) === 0) return { text: 'no crew', working: false };
-  const onShift = hoursAvailable(st, view.tick) > 0;
-  return { text: onShift ? (inWork ? 'working, on shift' : 'on shift, idle') : 'off shift', working: inWork && onShift };
+  const shift = shiftNow(view, st);
+  if (shift === null) return { text: 'off shift', working: false, staffed: false };
+  const name = shift === 'day' ? 'on shift' : shift === 'second' ? 'second shift' : 'overtime';
+  return { text: inWork ? `working, ${name}` : `${name}, idle`, working: inWork, staffed: true };
 }
 
-/** True outside the day shift (weekdays 08:00 to 16:00): the floor is drawn dark. */
-export function offShift(tick: number): boolean {
-  return !inLoadWindow(tick);
+/**
+ * Which of a station's people are in for the hour that starts at view.tick: the day shift, the second
+ * shift, weekend overtime, or nobody. Asked of the sim's calendar (issue #59).
+ */
+export function shiftNow(view: ShopView, st: Station): 'day' | 'second' | 'overtime' | null {
+  if (stationHoursFor(view, st, view.tick) <= 0) return null;
+  const hourOfWeek = ((view.tick % 168) + 168) % 168;
+  if (hourOfWeek >= 5 * 24) return 'overtime';
+  return personHours(st, 0, view.tick).day > 0 ? 'day' : 'second';
+}
+
+/** How the floor is lit: day on the day shift, dim when someone is in outside it, dark when nobody is. */
+export type FloorLight = 'day' | 'dim' | 'dark';
+
+/** The floor's light for a game hour (Eric, Dec 18: with an operator in, the shop is not completely dark). */
+export function floorLight(view: ShopView, tick: number = view.tick): FloorLight {
+  if (inLoadWindow(tick)) return 'day';
+  return staffedAt(view, tick) ? 'dim' : 'dark';
 }
 
 /** A station's name for a tag. Compact gives one word ("Bench"). A bought machine keeps its number. */
@@ -112,4 +131,14 @@ export function textOn(fill: string): string {
 export function weeksText(weeks: number | null): string {
   if (weeks === null) return 'no crew';
   return weeks < 0.05 ? '0 wk' : `${weeks.toFixed(1)} wk`;
+}
+
+/** A station's people in words, by shift: "1 on days, 1 on the second shift". From the view's labor. */
+export function crewText(view: ShopView, st: Station): string {
+  if (!st.needsOperator) return 'runs unattended';
+  const lab = view.labor?.find(l => l.station === st.id);
+  const crew = view.crew[st.id] ?? 0;
+  if (!lab) return `${crew} ${crew === 1 ? 'person' : 'people'}`;
+  if (lab.dayShift + lab.secondShift === 0) return 'no crew';
+  return lab.secondShift > 0 ? `${lab.dayShift} on days, ${lab.secondShift} on the second shift` : `${lab.dayShift} ${lab.dayShift === 1 ? 'person' : 'people'} on days`;
 }

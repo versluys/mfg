@@ -2,7 +2,8 @@
 import { describe, expect, it } from 'vitest';
 import { optionA } from '../data';
 import { buildView, createGame } from '../sim';
-import { estimateQuote } from './quote-math';
+import { estimateQuote, rateOf, weeklyCost, weeklyHours } from './quote-math';
+import { createSource } from './source';
 
 describe('estimateQuote', () => {
   // Option A as the sim opens it. The queue hours are set here only to test the arithmetic.
@@ -48,5 +49,43 @@ describe('estimateQuote', () => {
 
   it('returns null for an unknown family', () => {
     expect(estimateQuote(view, 'nope', 5)).toBeNull();
+  });
+});
+
+describe('what a station costs an hour, wages included (issue #59)', () => {
+  const stationOf = (v: ReturnType<typeof buildView>, id: string) => v.stations.find(s => s.id === id)!;
+
+  it('the rate is the station\u2019s weekly cost plus its people\u2019s wages over its weekly hours', () => {
+    const v = buildView(createGame(optionA, 1));
+    // Bench: $50 a week and a $1,500 technician over 40 h. Mill: $600 and a $1,700 machinist over 40 h.
+    expect(weeklyCost(v, stationOf(v, 'bench'))).toBe(1_550);
+    expect(rateOf(v, stationOf(v, 'bench'))).toBeCloseTo(38.75, 6);
+    expect(rateOf(v, stationOf(v, 'mill'))).toBeCloseTo(57.5, 6);
+    // The owner inspects for nothing; the printer needs nobody.
+    expect(rateOf(v, stationOf(v, 'inspection'))).toBe(0);
+    const printer = stationOf(v, 'printer');
+    expect(rateOf(v, printer)).toBeCloseTo(printer.costPerTurn / printer.hoursPerTurn, 6);
+  });
+
+  it('a quote\u2019s cost now carries labor: more than the station costs alone', () => {
+    const v = buildView(createGame(optionA, 1));
+    const est = estimateQuote(v, 'bracket', 24)!;
+    const bare: typeof v = { ...v, labor: undefined };
+    const before = estimateQuote(bare, 'bracket', 24)!;
+    // 24 brackets take about 2,460 dollars of bench and mill labor on top of the station costs.
+    expect(est.totalCost - before.totalCost).toBeGreaterThan(2_000);
+    expect(est.materialCost).toBe(before.materialCost);
+  });
+
+  it('a second-shift machinist adds 40 hours and $2,040; a Saturday of overtime adds a day of hours and $1,122', () => {
+    const g = createSource(1);
+    g.submit({ type: 'hire-operator', station: 'mill' });
+    let v = g.view();
+    expect(weeklyHours(v, stationOf(v, 'mill'))).toBe(80);
+    expect(weeklyCost(v, stationOf(v, 'mill'))).toBe(600 + 1_700 + 2_040);
+    g.submit({ type: 'set-overtime', station: 'mill', days: 1 });
+    v = g.view();
+    expect(weeklyHours(v, stationOf(v, 'mill'))).toBe(96);
+    expect(weeklyCost(v, stationOf(v, 'mill'))).toBe(600 + 1_700 + 2_040 + 1_122);
   });
 });

@@ -8,6 +8,8 @@ import type { LedgerKind, ShopMove, Station, ShopView } from '../shared/game';
 import { cashTimeline } from './cash-timeline';
 import { annotate, h, num, pct, stacked, term, usd } from './dom';
 import { isCompact } from './layout';
+import { crewText } from './load';
+import { overtimeSwitch } from './overtime';
 import { BN_TIP, EMPTY_BOOK, emptyBook } from './panels';
 import { partsNoun, shortName } from './palette';
 import { estimateQuote, weeklyHours } from './quote-math';
@@ -122,7 +124,7 @@ function summary(view: ShopView, rs: ReviewState): HTMLElement {
           const weeks = cap ? ahead / cap : 0;
           return h('tr', { class: view.bottleneck === st.id ? 'bn' : '' },
             h('td', { title: st.name }, annotate(shortName(st.name)), view.bottleneck === st.id ? h('span', { class: 'pill', title: BN_TIP }, 'Bottleneck') : null),
-            h('td', { class: 'num' }, st.needsOperator ? String(view.crew[st.id] ?? 0) : 'none needed'),
+            h('td', { class: 'num' }, st.needsOperator ? crewText(view, st) : 'none needed'),
             h('td', { class: 'num' }, `${cap} h`),
             h('td', { class: 'num' }, pct(l?.utilization ?? 0)),
             h('td', { class: 'num' }, `${num(l?.queueHours ?? 0)} h`),
@@ -171,7 +173,7 @@ function quoteDesk(view: ShopView, rs: ReviewState, submit: Submit, rerender: ()
   const table = stacked(h('table', { class: 'tbl buildup stack' },
     h('thead', {}, h('tr', {},
       h('th', {}, 'Step'), h('th', {}, 'Station'), h('th', { class: 'num', title: 'Expected parts reaching this step after earlier scrap' }, 'Parts in'),
-      h('th', { class: 'num' }, 'Hours'), h('th', { class: 'num', title: 'Weekly cost divided by weekly hours' }, '$ per h'), h('th', { class: 'num' }, 'Cost'),
+      h('th', { class: 'num' }, 'Hours'), h('th', { class: 'num', title: 'The station\u2019s weekly cost and its people\u2019s wages, divided by its weekly hours' }, '$ per h'), h('th', { class: 'num' }, 'Cost'),
       h('th', { class: 'num', title: 'Days behind today\u2019s queue at this station' }, 'Wait d'), h('th', { class: 'num', title: 'Days of this station\u2019s hours the job uses' }, 'Work d'),
       h('th', { class: 'num', title: 'Defect rate at light load with no recent setup. The sim raises it with load and changeovers.' }, 'Base defect'))),
     h('tbody', {}, est.steps.map(st => h('tr', { class: view.bottleneck === st.station?.id ? 'bn' : '' },
@@ -222,7 +224,6 @@ function quoteDesk(view: ShopView, rs: ReviewState, submit: Submit, rerender: ()
   });
   refresh();
 
-  const wages = -view.ledger.filter(e => e.turn === view.turn - 1 && e.kind === 'labor').reduce((a, e) => a + e.amount, 0);
   return h('div', { class: 'quote' },
     answers,
     list,
@@ -233,8 +234,10 @@ function quoteDesk(view: ShopView, rs: ReviewState, submit: Submit, rerender: ()
         h('label', {}, 'Promise day ', promiseIn),
         send),
       result,
-      h('p', { class: 'small muted' }, 'Rates are each station\u2019s weekly cost over its weekly hours. ',
-        `Wages${wages > 0 ? ` (${usd(wages)} last week)` : ''} and overhead (${usd(view.overheadPerTurn)} a week) are not in this cost. `,
+      h('p', { class: 'small muted' }, view.labor
+        ? 'Rates are each station\u2019s weekly cost and its people\u2019s wages over its weekly hours. '
+        : 'Rates are each station\u2019s weekly cost over its weekly hours. Wages are not in this cost. ',
+        `Overhead (${usd(view.overheadPerTurn)} a week) is not in this cost. `,
         'Material is paid on release; the customer pays ', term('net-30'), ' after delivery. A quote is answered at once and an offer takes one quote.')),
     log,
     timelineBox);
@@ -269,15 +272,25 @@ function upgrades(view: ShopView, submit: Submit): HTMLElement {
     h('section', { class: 'col' },
       h('h2', {}, 'Hire a person for a station'),
       stacked(h('table', { class: 'tbl stack' },
-        h('thead', {}, h('tr', {}, h('th', {}, 'Station'), h('th', { class: 'num' }, 'Crew now'), h('th', { class: 'num' }, 'Hours a week now'), h('th', { class: 'num' }, 'With one more'), h('th', {}))),
-        h('tbody', {}, view.stations.filter(st => st.needsOperator).map(st => {
-          const crew = view.crew[st.id] ?? 0;
+        h('thead', {}, h('tr', {}, h('th', {}, 'Station'), h('th', { class: 'num' }, 'Crew now'), h('th', { class: 'num' }, 'Hours a week now'),
+          h('th', { class: 'num', title: 'The shift the next person would work. A station has room for a set number of people at once; a person beyond that works the second shift, weekdays from 16:00, for more pay.' }, 'Next person works'),
+          h('th', { class: 'num', title: 'Paid every week. The first week is paid at hiring.' }, 'Wage a week'), h('th', {}))),
+        h('tbody', {}, view.stations.filter(st => st.needsOperator && st.cycleHours === undefined).map(st => {
+          const lab = view.labor?.find(l => l.station === st.id);
+          const next = lab?.nextHire;
+          const full = lab !== undefined && next === undefined;
           return h('tr', {},
-            h('td', {}, annotate(st.name)),
-            h('td', { class: 'num' }, String(crew)),
+            h('td', { title: st.name }, annotate(shortName(st.name))),
+            h('td', { class: 'num' }, crewText(view, st)),
             h('td', { class: 'num' }, `${weeklyHours(view, st)} h`),
-            h('td', { class: 'num' }, `${st.hoursPerTurn * (crew + 1)} h`),
-            h('td', {}, h('button', { type: 'button', class: 'mini wide', 'aria-label': `Hire a person for ${st.name}`, onclick: () => submit({ type: 'hire-operator', station: st.id }) }, 'Hire')));
+            h('td', { class: 'num' }, full ? 'no room, both shifts full' : next ? (next.shift === 'second' ? 'second shift, from 16:00' : 'day shift') : ''),
+            h('td', { class: 'num' }, next ? usd(next.wagePerTurn) : ''),
+            h('td', {}, h('button', { type: 'button', class: 'mini wide', disabled: full, 'aria-label': `Hire a person for ${st.name}`, onclick: () => submit({ type: 'hire-operator', station: st.id }) }, 'Hire')));
         })))),
-      h('p', { class: 'small muted' }, `Cash now ${usd(view.cash)}. Each person adds the station\u2019s base hours on one shift.`)));
+      h('p', { class: 'small muted' }, `Cash now ${usd(view.cash)}. Each person adds the station\u2019s base hours on their own shift.`),
+      view.labor ? h('h2', {}, 'Weekend overtime') : null,
+      view.labor ? h('div', { class: 'otlist' }, view.stations.map(st => {
+        const box = overtimeSwitch(view, st, submit);
+        return box ? h('div', { class: 'otrow' }, h('strong', {}, annotate(shortName(st.name))), box) : null;
+      })) : null));
 }

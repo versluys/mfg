@@ -5,6 +5,7 @@
 // dashboard strip stays under the header, the load board sits under the floor, the station and jobs
 // panels open as full-screen sheets, and the week review fills the screen (layout.ts, styles.css).
 import type { ShopMove } from '../shared/game';
+import { staffedAt } from '../sim';
 import { cashTimeline } from './cash-timeline';
 import { dashboard, dashboardKey, dashStrip, ScrapWeek } from './dashboard';
 import { h, term } from './dom';
@@ -109,7 +110,7 @@ export function mount(root: HTMLElement, game: GameSource): void {
     footText,
     h('span', {}, `build ${import.meta.env.VITE_SHA?.slice(0, 7) ?? 'local'}${import.meta.env.VITE_PR ? `, PR #${import.meta.env.VITE_PR}` : ''}`),
     h('span', { class: 'keys' }, 'Keys: Space pause, 1 2 3 speed, J job tracker, Tab to a station and Enter to open its queue, Esc to close it. Dotted terms like ', term('LPBF'), ' explain on hover or tap.'),
-    h('span', { class: 'tapkeys' }, 'Each plate is one lot: on the dashed tape it is waiting, on the machine it is in work. A dark floor is off shift. Tap a station or its lane to open its queue. Tap a dotted term or the week strip to see what it means.'));
+    h('span', { class: 'tapkeys' }, 'Each plate is one lot: on the dashed tape it is waiting, on the machine it is in work. A dark floor is off shift; a dimmed floor has a second shift or overtime in. Tap a station or its lane to open its queue. Tap a dotted term or the week strip to see what it means.'));
 
   root.replaceChildren(
     h('header', { class: 'top' },
@@ -254,7 +255,9 @@ export function mount(root: HTMLElement, game: GameSource): void {
     last = now;
     let v = game.view();
     if (v.phase === 'running' && speed > 0) {
-      const due = advance(acc, v.tick, dt, speed);
+      // Hours when someone is in on a second shift or overtime run at the day-shift pace.
+      const roster = v;
+      const due = advance(acc, v.tick, dt, speed, t => staffedAt(roster, t));
       acc = due.carried;
       if (due.hours > 0) { game.step(due.hours); v = game.view(); }
     }

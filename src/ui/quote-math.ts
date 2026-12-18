@@ -2,6 +2,7 @@
 // station cost per hour, base defect rates and today's queues. It is a spreadsheet the player could
 // keep, not a game rule. The sim decides what actually happens; this only estimates it.
 import type { PartFamily, RouteStep, ShopView, Station } from '../shared/game';
+import { SHIFT_DAYS } from '../sim';
 
 export interface StepEstimate {
   index: number;
@@ -43,17 +44,29 @@ export function stationFor(view: ShopView, process: string): Station | null {
   return view.stations.find(st => st.process === process) ?? null;
 }
 
-/** Hours a station can work in a week: its base hours times the people assigned, if it needs an operator
- *  (contract: each person adds the station's base hours). Display arithmetic, read from the view. */
+/** Hours a station can work in a week: its base hours times the people who have a shift to work, if it
+ *  needs an operator (contract: each person adds the station's base hours), plus a day's hours each
+ *  for every weekend day of overtime. The people on each shift come from the view's labor (issue #59);
+ *  an older view without it counts the crew. Display arithmetic, read from the view. */
 export function weeklyHours(view: ShopView, st: Station): number {
   if (st.kind === 'outside') return 0;
-  return st.needsOperator ? st.hoursPerTurn * Math.max(0, view.crew[st.id] ?? 0) : st.hoursPerTurn;
+  if (!st.needsOperator) return st.hoursPerTurn;
+  const lab = view.labor?.find(l => l.station === st.id);
+  const people = lab ? lab.dayShift + lab.secondShift : Math.max(0, view.crew[st.id] ?? 0);
+  const overtime = lab ? (view.overtime?.[st.id] ?? 0) / SHIFT_DAYS : 0;
+  return st.hoursPerTurn * people * (1 + overtime);
 }
 
-/** Station cost per hour it can work: weekly cost over weekly hours. */
+/** What a station costs in a week: its fixed cost, its people's wages, and its overtime while that is on. */
+export function weeklyCost(view: ShopView, st: Station): number {
+  const lab = view.labor?.find(l => l.station === st.id);
+  return st.costPerTurn + (lab ? lab.wagesPerTurn + lab.overtimePerDay * (view.overtime?.[st.id] ?? 0) : 0);
+}
+
+/** Station cost per hour it can work: weekly cost, wages included, over weekly hours. */
 export function rateOf(view: ShopView, st: Station | null): number {
   const hours = st ? weeklyHours(view, st) : 0;
-  return st && hours > 0 ? st.costPerTurn / hours : 0;
+  return st && hours > 0 ? weeklyCost(view, st) / hours : 0;
 }
 
 export function estimateQuote(view: ShopView, familyId: string, quantity: number): QuoteEstimate | null {
