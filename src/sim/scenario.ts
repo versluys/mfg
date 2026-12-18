@@ -5,7 +5,7 @@
 // up here by the StartingShop object, so the UI's createGame(optionA, seed) gets Option A's data with
 // no change to the contract. Any other StartingShop (a test shop, a modified copy) gets none unless
 // the caller passes its own as the third argument. Listed in docs/sim-spec.md as a request for the Lead.
-import { optionA, optionACustomerProfiles, optionAHireOptions, optionASettings, optionAWages } from '../data/index';
+import { optionA, optionACrew, optionACustomerProfiles, optionAHireOptions, optionAHirePool, optionASettings, optionAWages } from '../data/index';
 import type { StartingShop } from '../shared/game';
 import type { ScenarioRules } from './types';
 
@@ -24,6 +24,8 @@ export function rulesFor(start: StartingShop): ScenarioRules {
       paymentTermsDays: optionASettings.paymentTermsDays,
       secondShiftPremium: optionASettings.secondShiftPremium,
       overtimeRate: optionASettings.overtimeRate,
+      crew: optionACrew,
+      hirePool: optionAHirePool,
     };
   }
   return noRules();

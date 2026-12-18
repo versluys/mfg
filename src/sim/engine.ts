@@ -10,7 +10,7 @@ import {
   type Station,
   type Tick,
 } from '../shared/game';
-import { accrueOvertime, addHire, collectReceipts, money, payOvertime, payWages, quote, refreshOffers, setOvertime, shipFinishedJobs } from './cash';
+import { accrueOvertime, addHire, addPerson, collectReceipts, letGo, money, payOvertime, payWages, quote, refreshOffers, setOvertime, shipFinishedJobs } from './cash';
 import { shiftCrew } from './calendar';
 import { computeLoads, crewFactor, findBottleneck, forwardHours, queuedLots, routeLot, stationHoursAt, workStation, round } from './flow';
 import { rulesFor } from './scenario';
@@ -86,19 +86,23 @@ export function createGame(start: StartingShop, seed: number, rules: ScenarioRul
     },
     office: {
       rules: clone(rules),
-      // The starting crew is paid from the first week's end; nobody is paid in advance.
-      // Anyone in a starting crew beyond the station's room by day is on the second shift, at its premium.
-      payroll: Object.fromEntries(Object.entries(crew).map(([id, n]) => {
-        const room = stations.find(x => x.id === id)?.peoplePerShift ?? Infinity;
-        const wage = rules.wages[id] ?? 0;
-        return [id, Array.from({ length: n }, (_, i) => ({ wage: i < room ? wage : wage * (1 + rules.secondShiftPremium), paidThrough: 0 }))];
-      })),
+      payroll: {},
+      nextPerson: 0,
+      joined: {},
+      poolUsed: {},
       overtimeDue: {},
       deliveries: {},
       startScore: Object.fromEntries(start.customers.map(c => [c.id, c.deliveryScore])),
       nextOffer: 0,
     },
   };
+  // The starting crew, station by station in the shop's order, by name where the scenario names them
+  // (issue #65). They are paid from the first week's end; nobody is paid in advance. Anyone beyond a
+  // station's room by day is on the second shift, at its premium.
+  for (const st of stations) {
+    const named = rules.crew?.[st.id] ?? [];
+    for (let i = 0; i < (crew[st.id] ?? 0); i++) addPerson(s, st, rules.wages[st.id] ?? 0, named[i], 0);
+  }
   refreshOffers(s);
   return s;
 }
@@ -143,12 +147,12 @@ export function applyMove(state: SimState, move: ShopMove): SimState {
       if (st.cycleHours !== undefined) throw new MoveError(`${st.name} runs its cycles in clock time once loaded; another person adds no hours there.`);
       if (!st.needsOperator) throw new MoveError(`${st.name} runs unattended; another person adds no hours there.`);
       // Refused, with nothing changed, when both shifts are full (issue #54).
-      const wage = addHire(s, st);
+      const { person, wage } = addHire(s, st);
       s.crew[st.id] = (s.crew[st.id] ?? 0) + 1;
       const split = shiftCrew(st, s.crew[st.id]!);
       const onSecond = st.peoplePerShift !== undefined && s.crew[st.id]! > st.peoplePerShift;
       s.flow.events.push(
-        `Hired a person for ${st.name}${onSecond ? ', second shift (weekdays from 16:00)' : ''}: crew of ${s.crew[st.id]}, ${(split.day + split.second) * st.hoursPerTurn} h a week.` +
+        `Hired ${person.name} for ${st.name}${onSecond ? ', second shift (weekdays from 16:00)' : ''}: crew of ${s.crew[st.id]}, ${(split.day + split.second) * st.hoursPerTurn} h a week.` +
           (wage > 0 ? ` ${money(wage)} a week${onSecond && s.office.rules.secondShiftPremium > 0 ? `, the day wage plus ${Math.round(s.office.rules.secondShiftPremium * 100)}%` : ''}; this week's wage is paid now.` : ''),
       );
       break;
@@ -159,6 +163,9 @@ export function applyMove(state: SimState, move: ShopMove): SimState {
       setOvertime(s, st, move.days);
       break;
     }
+    case 'let-go':
+      letGo(s, move.person);
+      break;
     case 'quote':
       quote(s, move.offer, move.pricePerPart, move.promiseDay);
       break;

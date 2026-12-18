@@ -4,8 +4,8 @@
 // bookkeeping the contract has no field for (work in progress at a station, when an outside lot comes
 // back, hours worked this week, who is on the payroll, each customer's last deliveries). It is listed
 // in docs/sim-spec.md as a possible contract request.
-import type { CustomerProfile, HireOption } from '../data/types';
-import type { CustomerId, FamilyId, LotId, OvertimeDays, ShopState, StationId, Tick, Turn, Usd } from '../shared/game';
+import type { CustomerProfile, HireOption, HirePool, StartingCrew } from '../data/types';
+import type { CustomerId, FamilyId, LotId, OvertimeDays, PersonId, ShopState, StationId, Tick, Turn, Usd } from '../shared/game';
 
 /** A unit of work a station has started and not finished: one lot, or one furnace load. */
 export interface ActiveWork {
@@ -52,12 +52,26 @@ export interface ScenarioRules {
   secondShiftPremium: number;
   /** What an overtime hour pays, as a multiple of the person's own hourly rate. */
   overtimeRate: number;
+  /** The starting crew by name, by station (issue #65). Left out, people get plain names. */
+  crew?: StartingCrew;
+  /** The people who can be hired, by the hire option's station, in hiring order. Left out, or used
+   *  up, a hire gets a plain name. */
+  hirePool?: HirePool;
 }
 
-/** One person on the payroll of a station. */
+/** One person on the payroll of a station (issue #65: people are individuals). */
 export interface PayrollEntry {
-  /** Loaded weekly cost. */
-  wage: Usd;
+  id: PersonId;
+  name: string;
+  role: string;
+  yearsExperience: number;
+  /** Loaded weekly cost on the day shift. What they are paid is this, plus the premium while they
+   *  hold a second-shift place (see wageAt in cash.ts). */
+  baseWage: Usd;
+  /** The week they joined; 0 for the starting crew. */
+  sinceTurn: Turn;
+  /** True for the owner, who cannot be let go. */
+  owner?: boolean;
   /** Last week already paid for. A person hired in the review of week w is paid for week w at once. */
   paidThrough: Turn;
 }
@@ -65,9 +79,15 @@ export interface PayrollEntry {
 /** The front office: payroll, customers' delivery history and the offer counter. */
 export interface OfficeState {
   rules: ScenarioRules;
-  /** The people at each station, in hiring order. Its length always equals crew[station]. The first
-   *  peoplePerShift of them work the day shift and the rest the second (issue #54). */
+  /** The people at each station, longest-serving first. Its length always equals crew[station]. The
+   *  first peoplePerShift of them work the day shift and the rest the second (issues #54, #65). */
   payroll: Record<StationId, PayrollEntry[]>;
+  /** Counter for new person ids. */
+  nextPerson: number;
+  /** People who have ever joined each station, for plain names when the scenario has none left. */
+  joined: Record<StationId, number>;
+  /** Names already taken from each list of the hire pool. A person let go does not come back. */
+  poolUsed: Record<StationId, number>;
   /** Overtime pay earned at each station so far this week, paid at the week boundary. */
   overtimeDue: Record<StationId, Usd>;
   /** Each customer's most recent deliveries, oldest first, true when shipped on or before the promise day. */

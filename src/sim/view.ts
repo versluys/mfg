@@ -1,8 +1,9 @@
 // The player's view of the shop. Owned by the Sim agent.
 // Built field by field so nothing hidden (undetected defects, escapes, RNG state, customers' maximum
 // prices, the scenario's customer profiles, sim bookkeeping) can reach the UI by accident. What the
-// player's own people cost is theirs to know: labor gives it by station (issue #54).
-import { stationLabor } from './cash';
+// player's own people cost is theirs to know: labor gives it by station (issue #54) and people by
+// name (issue #65). The view never says who the next hire would be.
+import { people, stationLabor } from './cash';
 import { computeLoads, findBottleneck } from './flow';
 import type { ShopView } from '../shared/game';
 import type { SimState } from './types';
@@ -30,6 +31,7 @@ export function buildView(s: SimState): ShopView {
     receivables: s.receivables,
     overtime: s.overtime,
     labor: stationLabor(s),
+    people: people(s),
     lastTurnEvents: s.flow.events,
   };
   return structuredClone(view);

@@ -49,7 +49,7 @@ One machine does one job at a time. Before this rule a second machinist doubled 
 
 **Shifts.** A station with `peoplePerShift` p has room for p people at once.
 
-- The day shift fills first: `min(crew, p)` people. The rest work the second shift, up to p more. `hire-operator` with both shifts full is refused and changes nothing.
+- The day shift fills first: `min(crew, p)` people. The rest work the second shift, up to p more. `hire-operator` with both shifts full is refused and changes nothing. Who holds which shift goes by seniority (section 3b).
 - A person works the station's daily hours, `hoursPerTurn / 5`: on the day shift from 08:00, on the second shift from 16:00 and never past midnight. A 40 h mill with two machinists runs 08:00 to 24:00 on weekdays. A 15 h inspection station with two people runs 08:00 to 11:00 and 16:00 to 19:00.
 - In any one clock hour the station does at most p hours of work.
 - A station with no `peoplePerShift` keeps everyone on the day shift and has no limit, exactly as before. Test shops rely on this.
@@ -67,6 +67,34 @@ One machine does one job at a time. Before this rule a second machinist doubled 
 **Capacity.** `weeklyCapacity` is `hoursPerTurn` times the people who have a shift to work, times `1 + overtime days / 5`. The bottleneck ranking, routing between like stations and utilization all use it or the hours actually available.
 
 **For the screens.** `src/sim/index.ts` exports `staffedAt(view, tick)` (is anyone working in that hour), `stationHoursFor(view, station, tick)` (a station's hours in that hour with its crew and overtime), `canLoadAt`, `shiftCrew`, `personHours` and `crewHoursAt`. `hoursAvailable(station, tick)` and `inLoadWindow(tick)` keep their old meaning, one person's day shift, so the screens built on them keep working until the UI moves over (issue #59). Until then a mill on the second shift is drawn as "off shift" while it works.
+
+## 3b. The crew by name, and letting people go (Eric, Dec 18; design 4; issue #65)
+
+Eric asked for a crew page that shows who works where, with names and years of experience, and a way to let people go. The rules below are the Lead's readings in design section 4; Eric can change any of them.
+
+**People are individuals.** Everyone on the payroll is a person with an id (`P1`, `P2`, ... in the order they joined), a name, a role, years of experience, a base weekly wage and the week they joined (0 for the starting crew).
+
+- The starting crew takes its names from the scenario's crew list, station by station in the shop's order.
+- A hire is the next unused name on the scenario's hire list for that role. A second mill hires from the same list as the first. The same game always hires the same people.
+- A person who has been let go does not come back. Their name is not used again.
+- Where the scenario has no name to give (a test shop, or a list that has run out), the person gets the role and a number ("Machinist 9"), or the station's name and a number ("Bench 1") where the scenario names no role, and zero years.
+- **Years of experience do nothing.** They are carried and shown. Design truth 5 says quality moves with the operator; that belongs with yield (issue #5).
+- A hire is paid the role's wage whatever their years.
+
+**Shifts follow seniority.** At each station the longest-serving people hold the day shift, up to `peoplePerShift`, and the next hold the second shift. A person is paid their base wage, plus the second-shift premium while they hold a second-shift place. This replaces the premium fixed at hiring, and changes nothing until someone leaves.
+
+**`let-go`** names a person by id. Week review only.
+
+- The person leaves at once. The crew count drops by one, and the station loses that person's hours from the week ahead.
+- Nothing is refunded and nothing more is paid. Wages for the week that just ended were paid before the review opened. A person hired and let go in the same review has cost their first week's wage for nothing.
+- Everyone behind them at the station moves up one place. If that opens a day-shift place, the longest-serving second-shift person takes it and is paid the day wage from the next payday. If they were hired in this same review, the first week they already paid for was at the second-shift rate, and that is not refunded either.
+- Nobody is ever moved from days to the second shift.
+- A lot that person had in work stays at the station with its hours left, and waits for hours like any other.
+- Overtime follows the people who remain: a day of it costs what the remaining crew costs. When the last person leaves a station its overtime switches off, and stays off for the next person.
+- Refused, with nothing changed: the owner, an id nobody has, and any `let-go` while the clock runs.
+- Letting someone go costs nothing (design, question 7). Hiring for one week and letting go the next costs exactly that one week's wage.
+
+**The view.** `ShopView.people` lists everyone in the order they joined, with their station, shift and current weekly wage. It agrees with `crew` and `labor` for every station. The view never says who the next hire would be: `labor.nextHire` gives the shift and wage only.
 
 ## 4. Stations, queues and work (design 4)
 
@@ -174,7 +202,7 @@ At sensitivity 0.5, a record that has fallen from 0.80 to 0.72 lowers a $100 max
 
 ## 9. The player's view
 
-`buildView(state)` builds the view field by field. It never carries hidden defects, hidden escapes, the RNG state, a customer's maximum price, the scenario's customer profiles, the payroll, `lastFamily`, the move log or the sim's flow and office bookkeeping. What the shop's own people cost is the player's to know: `labor` gives, for each crewed station, the people on each shift, the weekly wages, the cost of one overtime day and the shift and wage of the next hire (absent when both shifts are full or the scenario has nobody to hire). `overtime` gives the switch for each station. `lastTurnEvents` is a plain account of what happened since the clock last resumed: lots released, sent out, back, finished, jobs shipped and paid, quotes answered, offers posted and closed, and at each week boundary each station's hours worked, work waiting, the fixed costs, wages, cash and what customers owe. No advice.
+`buildView(state)` builds the view field by field. It never carries hidden defects, hidden escapes, the RNG state, a customer's maximum price, the scenario's customer profiles, the scenario's list of people to hire, the payroll's own bookkeeping (who was paid through which week), `lastFamily`, the move log or the sim's flow and office bookkeeping. What the shop's own people cost is the player's to know: `labor` gives, for each crewed station, the people on each shift, the weekly wages, the cost of one overtime day and the shift and wage of the next hire (absent when both shifts are full or the scenario has nobody to hire). `overtime` gives the switch for each station. `lastTurnEvents` is a plain account of what happened since the clock last resumed: lots released, sent out, back, finished, jobs shipped and paid, quotes answered, offers posted and closed, and at each week boundary each station's hours worked, work waiting, the fixed costs, wages, cash and what customers owe. No advice.
 
 ## 10. Randomness
 
@@ -194,7 +222,9 @@ The sim keeps these in `SimState.flow` until the contract has a place for them:
 And these in `SimState.office` (issue #6):
 
 - `rules`: the scenario data the game was started with (wages, hire options, customer profiles, payment terms).
-- `payroll`: each person at each station with their wage and the last week they were paid for.
+- `payroll`: each person at each station, longest-serving first, with their id, name, role, years, base wage, the week they joined and the last week they were paid for.
+- `nextPerson`, `joined`, `poolUsed`: the person id counter, how many people have ever joined each station (for plain names), and how many names each hire list has given out.
+- `rules.crew` and `rules.hirePool`: the scenario's names (issue #65). Both are optional, so a test shop's rules need neither.
 - `deliveries` and `startScore`: each customer's last 10 deliveries and the record it started with.
 - `nextOffer`: offer id counter (`j-1`, `j-2`, ...; a won job keeps its offer's id).
 
