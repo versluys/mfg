@@ -91,6 +91,9 @@ export interface PartFamily {
   material?: string;
   /** Material bought when a job is released, per part. */
   materialCostPerPart: Usd;
+  /** Parts of this family on one build plate. Work is released in whole plates (Eric, Dec 17).
+   *  Optional for families with no plate, which release by part count. */
+  partsPerPlate?: number;
   route: RouteStep[];
 }
 
@@ -120,6 +123,9 @@ export interface Job {
   promiseDay: Day;
   status: JobStatus;
   shippedDay?: Day;
+  /** Parts of this job scrapped so far (found defective and not reworkable). Scrap rate on screen is
+   *  scrappedParts divided by parts released. Optional until defects (#5) are built. */
+  scrappedParts?: number;
   /** Parts delivered that later turned out defective (escapes). Known only after the customer reports them. */
   escapesReported?: number;
 }
@@ -169,6 +175,10 @@ export interface StationLoad {
   station: StationId;
   /** Hours of work waiting in the queue. */
   queueHours: number;
+  /** Hours waiting now plus work released lots will bring back to this station later (for example a plate
+   *  that returns to the bench for sawing and support removal after the furnace). The bottleneck is ranked
+   *  on this divided by weekly capacity. Optional until the sim fills it. */
+  forwardHours?: number;
   /** Hours worked last turn divided by hours available, 0 to 1. */
   utilization: number;
 }
@@ -256,7 +266,10 @@ export interface StartingShop {
 /** Moves the player can make in Phase 1. 'end-turn' ends a week review and resumes the clock. */
 export type ShopMove =
   | { type: 'quote'; offer: JobId; pricePerPart: Usd; promiseDay: Day }
-  | { type: 'release'; job: JobId; lotSize: number }
+  /** Release a job's material and work to the floor in lots (Eric, Dec 17: release in build plates).
+   *  When platesPerLot is set and the family has partsPerPlate, the sim uses platesPerLot x partsPerPlate
+   *  parts per lot and ignores lotSize. lotSize alone is for families with no plate. */
+  | { type: 'release'; job: JobId; lotSize: number; platesPerLot?: number }
   | { type: 'set-sampling'; station: StationId; share: number }
   | { type: 'reorder-queue'; station: StationId; lots: LotId[] }
   | { type: 'buy-station'; station: Station }
