@@ -154,7 +154,10 @@ export interface Lot {
 
 export interface CustomerRecord {
   id: CustomerId;
+  /** The company's name (Eric, Dec 18: clients have company names). Invented; no real companies (design 8). */
   name: string;
+  /** What the company makes, for example "Hydraulic equipment builder". Optional until the data fills it. */
+  business?: string;
   /** Share of recent deliveries on time and without reported escapes, 0 to 1. */
   deliveryScore: number;
 }

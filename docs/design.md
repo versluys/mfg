@@ -60,6 +60,7 @@ The player's shop as a flow of material through stations.
   - The longest-serving people at a station hold its day shift. If a day-shift person leaves and someone is on the second shift there, the longest-serving second-shift person moves to days and loses the premium.
   - Years of experience are shown and do nothing yet. Truth 5 says quality moves with the operator, so experience belongs with yield (issue #5).
   - A new hire is the next name on the scenario's list for that role, with no draw, so the same game always hires the same people.
+- **Clients have company names (Eric, Dec 18).** Each scripted customer has an invented company name and, beside it, what the company makes. No real companies (section 8).
 
 ## 5. Network (Phase 2)
 
