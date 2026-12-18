@@ -1,7 +1,9 @@
 // Small test shops for the sim's unit tests. Owned by the Sim agent.
 // Every number here is a test value chosen to make a rule visible, not game data. The real starting
 // shop comes from src/data/ (Designer, issue #13).
+import type { CustomerProfile } from '../../src/data/types';
 import type { Job, PartFamily, RouteStep, StartingShop, Station } from '../../src/shared/game';
+import type { ScenarioRules } from '../../src/sim/index';
 
 export const station = (p: Partial<Station> & Pick<Station, 'id' | 'process'>): Station => ({
   name: p.id,
@@ -87,3 +89,47 @@ export function furnaceShop(opts: { partsPerLoad?: number; batchSize?: number; q
     jobs: opts.quantities.map((q, i) => wonJob(`F${i + 1}`, 'nozzle', q)),
   };
 }
+
+/**
+ * A one-bench shop for the cash rules (issue #6). The bench makes 40 widgets a week (1 h each, one
+ * person, 40 h). Each job is 40 widgets at $100: $4,000 invoiced against $800 of material and one
+ * week of costs ($200 station, $300 overhead, $1,000 wage), so every job clears $1,700. The shop
+ * starts with $5,000 and is paid 30 days after it ships.
+ */
+export function cashShop(jobs = 8, extra: Partial<Job>[] = []): StartingShop {
+  const widget: PartFamily = { id: 'widget', name: 'Widget', materialCostPerPart: 20, route: [stepAt('bench', 1)] };
+  return {
+    cash: 5_000,
+    stations: [station({ id: 'bench', name: 'Bench', process: 'bench', kind: 'bench', costPerTurn: 200, purchasePrice: 2_000 })],
+    crew: { bench: 1 },
+    overheadPerTurn: 300,
+    families: [widget],
+    customers: [{ id: 'C1', name: 'Customer one', deliveryScore: 0.8 }],
+    offers: [],
+    jobs: Array.from({ length: jobs }, (_, i) => ({ ...wonJob(`J${i + 1}`, 'widget', 40), ...(extra[i] ?? {}) })),
+  };
+}
+
+/** Customer one asks for widgets at the start and every second week after, and pays at most $100 a part. */
+export const widgetProfile = (p: Partial<CustomerProfile> = {}): CustomerProfile => ({
+  customer: 'C1',
+  family: 'widget',
+  firstOfferTurn: 0,
+  everyTurns: 2,
+  quantity: 40,
+  quantityRange: [20, 60],
+  needAfterDays: 14,
+  openTurns: 2,
+  maxPricePerPart: 100,
+  priceSensitivity: 0.5,
+  escapeCostsNextOrder: false,
+  ...p,
+});
+
+/** The scenario data that goes with cashShop: one wage, one hire option, net-30. */
+export const cashRules = (profiles: CustomerProfile[] = []): ScenarioRules => ({
+  wages: { bench: 1_000 },
+  hireOptions: [{ role: 'Technician', station: 'bench', wagePerTurn: 1_000 }],
+  customerProfiles: profiles,
+  paymentTermsDays: 30,
+});

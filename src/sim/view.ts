@@ -1,6 +1,6 @@
 // The player's view of the shop. Owned by the Sim agent.
 // Built field by field so nothing hidden (undetected defects, escapes, RNG state, customers' maximum
-// prices, sim bookkeeping) can reach the UI by accident.
+// prices, the scenario's customer profiles, sim bookkeeping) can reach the UI by accident.
 import { computeLoads, findBottleneck } from './flow';
 import type { ShopView } from '../shared/game';
 import type { SimState } from './types';

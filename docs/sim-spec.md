@@ -41,7 +41,7 @@ How many station hours exist in a given game hour. This is what makes post-proce
 - A station that needs an operator and has no crew does nothing. A bought station starts with no crew, so buying a second bench without hiring someone for it changes nothing.
 - A station that runs unattended works its base hours with no crew. Hiring for it is rejected.
 - A batch station needs no crew to start a load (issue #25), whatever its `needsOperator` says. Hiring for it is rejected: once loaded it runs in clock time, and another person adds nothing.
-- `hire-operator` adds one person to a named station. Wages arrive with cash flow (issue #6).
+- `hire-operator` adds one person to a named station. What that person costs is in section 8.
 
 ## 4. Stations, queues and work (design 4)
 
@@ -57,7 +57,7 @@ How many station hours exist in a given game hour. This is what makes post-proce
 
 - When a lot needs a process, it goes to an in-house station that runs it if there is one, else to the outside process.
 - Among several in-house stations for the same process (after buying a second bench), the lot goes to the one with the least work waiting relative to its weekly capacity. A station with no crew is chosen only if every candidate has none, so an unstaffed machine never swallows work.
-- A lot past its last route step is finished: it leaves every queue (`station: null`, `step` equal to the route length) and waits to ship. Shipping is issue #6.
+- A lot past its last route step is finished: it leaves every queue (`station: null`, `step` equal to the route length) and waits for the rest of its job. The job ships whole (section 8).
 
 ## 5. Furnace batching (design 4; Designer's Option A, issue #13)
 
@@ -95,23 +95,63 @@ A station with `cycleHours` is a batch station. A cycle takes `cycleHours` howev
 - **Bottleneck**: the station with the largest `forward load / weekly capacity`. Weekly capacity is base hours times crew; a batch station's is its `hoursPerTurn` in cycle hours. A station with work in front of it and no crew has zero capacity and is the bottleneck. Outside processes are never the bottleneck. Ties go to the earlier station. Null when no station has work in front of it.
 - **Option A, the 4-week test script** (two bracket plates and one manifold plate released each week): the bench is the bottleneck at the end of every week; at week 4 it has 86 h in front of it on 40 h (7.6 h waiting now) against inspection's 3.25 h on 15 h. Hiring a second bench technician in the week 5 review doubles the bench to 80 h; the label stays on the bench while its backlog drains and moves to inspection in week 7, when the owner's 15 h run full. Without the hire it never leaves the bench.
 
-## 8. Cash in this build
+## 8. Cash (design 4, truth 7; issue #6)
 
-Only what keeps the state consistent; full cash flow is issue #6.
+Money moves on the hour a thing happens, never on a schedule the player can shift. Every movement is a `LedgerEntry`; `cash` is the starting cash plus the sum of the ledger.
 
-- `release`: material for the whole job is paid at once (design 4: material is bought when a job starts). Cash may go negative for now.
+**Money out**
+
+- `release`: material for the whole job is paid at once (design 4: material is bought when a job starts). Ledger kind `material`.
 - `release` in plates (Eric, Dec 17: work is released in whole build plates; issue #37): when the move has `platesPerLot` and the family has `partsPerPlate`, each lot is `platesPerLot x partsPerPlate` parts and `lotSize` is ignored (the UI sends both). If the job is not a whole number of plates, the last lot holds what is left, a part-full plate. `platesPerLot` below 1 or not whole is rejected and nothing changes. A family with no `partsPerPlate` releases by `lotSize` as before. The event says plates, for example "Released B1: 24 Bracket parts, 2 plates of 12, in lots of 1 plate (12 parts), material $X." Material is still paid for the job's parts, not for the plates.
-- Outside processes: paid on dispatch.
-- `buy-station`: `purchasePrice` paid at once.
-- At each week boundary: every station's `costPerTurn` and the shop's `overheadPerTurn`.
+- Outside processes: paid on dispatch. Kind `outside`.
+- `buy-station`: `purchasePrice` paid at once. Kind `purchase`. The station's `costPerTurn` is charged from the end of the week it is bought in.
+- At each week boundary, for the week that just ended: every station's `costPerTurn` and the shop's `overheadPerTurn` (two entries of kind `station`), then wages (kind `labor`, one entry per station that has paid people).
+- **Wages.** Each person on a station's crew has a weekly wage. The starting crew is paid the scenario's wage for their station (`optionAWages`: technician, machinist, and the owner at zero). A person hired later is paid the scenario's hire option for that station's process (`optionAHireOptions`), so a hired inspector costs the inspector wage, not the owner's zero, and a person for a bought second bench costs the technician wage.
+- **`hire-operator` costs cash now.** The new person's first week is paid at the moment of hiring (kind `hire`). At that week's end they are not paid again; from the next week on they are paid with everyone else. The scenario data holds no separate hiring fee, so the sim charges none. If a scenario lists hire options and none fits the station's process, the hire is rejected; the sim does not invent a wage. A shop started with no scenario data pays no wages (test shops).
+
+**Money in**
+
+- **Shipping.** A job ships whole, in the hour its last lot finishes the route (truth 1: every lot has been through every step, so nothing ships with a step missing). The job gets `status: 'shipped'` and `shippedDay`; its lots leave the floor; any defects no inspection found go with it as `hiddenEscapes` (issue #5 will put numbers there). Shipping brings no cash.
+- **The invoice.** Shipping creates a `Receivable` for `parts shipped x pricePerPart`, due `shippedDay + paymentTermsDays`. Payment terms come from the scenario (`optionASettings.paymentTermsDays`, 30); with no scenario data the sim uses net-30 from design 7.
+- **The receipt.** At the first hour of the due day the customer pays: cash rises, the ledger gets kind `receipt` with the job id, the receivable is gone, the job is `paid`. Customers always pay in full and on the day.
+
+**Cash below zero.** Nothing stops cash from going negative: material, wages and fixed costs are still paid. The week's account states the cash and what customers owe. What the game should do at zero (refuse to release, a credit line with interest, the end of the game) is not in the design and is **a question for Eric**; the sim does not pick one.
+
+**Truth 7 in the tests.** `tests/sim/cash.test.ts` runs a one-bench shop that clears $1,700 on every job after its material and the whole week's costs. It ships a job a week from week 1 and is paid from day 34. Cash goes below zero on day 14, three weeks before the first receipt, while customers owe it $8,000.
+
+## 8a. Customers, offers and quoting (design 4; issue #6)
+
+**Offers.** Scripted customers post offers from the scenario's `CustomerProfile` list at the week review, the opening review included. Weeks are counted from 0 at the start of the game, as the data counts them: a profile posts in week `firstOfferTurn` and every `everyTurns` weeks after. Each offer gets:
+
+- `quantity`: one seeded draw. For a family with `partsPerPlate`, a whole number of plates, each count inside `quantityRange` equally likely (manifolds 12, 18 or 24). For a family with no plate, any whole number in the range. Uniform is the Sim agent's rule choice; the range is the Designer's.
+- `needDay`: the day of posting plus `needAfterDays`.
+- `expiresTurn`: the last week whose review shows the offer, `posting week + openTurns - 1`. With `openTurns` 2 the player sees an offer at two reviews. An offer that closes unanswered is named in the week's account.
+- `maxPricePerPart`: the customer's hidden maximum at that moment (below). Never in the view.
+
+**The `quote` move** (week review only) names an offer, a price per part and a promise day. The customer answers at once:
+
+> The quote is accepted if the price per part is at or below the customer's current hidden maximum **and** the promise day is on or before the need day. Otherwise it is lost.
+
+Either way the offer leaves the board and a `Job` is recorded with the quoted price and promise, `status: 'won'` or `'lost'`. One quote per offer: a second try would let the player find the maximum by asking. The account says which test failed (a late promise, a price above what the customer will pay) and never states the maximum. A quote with no price, a promise day before today, or an unknown offer is rejected as a move and changes nothing. `status: 'quoted'` is not used: answers do not wait a week in Phase 1.
+
+**The delivery record.** When a job ships, the delivery is on time if `shippedDay <= promiseDay`. A customer's `deliveryScore` is the share of its last 10 deliveries that were on time (design 7: window of 10). Until there are 10, each missing one counts at the record the customer started with (design 5.2 and 7: 0.80). So from 0.80 the first late delivery gives 0.72 and the first on-time one 0.82. Escapes will count against the record when issue #5 lands.
+
+**The hidden maximum** (data: `maxPricePerPart`, `priceSensitivity`):
+
+```
+maximum now = starting maximum x (1 - priceSensitivity x record lost)
+record lost = starting record - record now, never below 0
+```
+
+At sensitivity 0.5, a record that has fallen from 0.80 to 0.72 lowers a $100 maximum to $96. A record above its start does not raise the maximum; the data describes only a drop. Open offers from that customer move with its record too. `escapeCostsNextOrder` is not used until issue #5.
 
 ## 9. The player's view
 
-`buildView(state)` builds the view field by field. It never carries hidden defects, hidden escapes, the RNG state, a customer's maximum price, `lastFamily`, the move log or the sim's flow bookkeeping. `lastTurnEvents` is a plain account of what happened since the clock last resumed: lots released, sent out, back, finished, and at each week boundary each station's hours worked, work waiting and the fixed costs. No advice.
+`buildView(state)` builds the view field by field. It never carries hidden defects, hidden escapes, the RNG state, a customer's maximum price, the scenario's customer profiles, the payroll, `lastFamily`, the move log or the sim's flow and office bookkeeping. `lastTurnEvents` is a plain account of what happened since the clock last resumed: lots released, sent out, back, finished, jobs shipped and paid, quotes answered, offers posted and closed, and at each week boundary each station's hours worked, work waiting, the fixed costs, wages, cash and what customers owe. No advice.
 
 ## 10. Randomness
 
-All draws go through `src/sim/rng.ts` (mulberry32). `nextRandom(state)` is the pure step used with `ShopState.rngState`, so a saved game resumes the same sequence. This build makes no draws; yield and inspection (issue #5) will.
+All draws go through `src/sim/rng.ts` (mulberry32). `nextRandom(state)` is the pure step used with `ShopState.rngState`, so a saved game resumes the same sequence. The only draws so far are offer quantities, one per offer in profile order (section 8a); yield and inspection (issue #5) will add more.
 
 ## 11. Not yet in the contract (requests for the Lead)
 
@@ -124,13 +164,23 @@ The sim keeps these in `SimState.flow` until the contract has a place for them:
 - `events`: the account behind `lastTurnEvents`.
 - `nextLot`: lot id counter.
 
+And these in `SimState.office` (issue #6):
+
+- `rules`: the scenario data the game was started with (wages, hire options, customer profiles, payment terms).
+- `payroll`: each person at each station with their wage and the last week they were paid for.
+- `deliveries` and `startScore`: each customer's last 10 deliveries and the record it started with.
+- `nextOffer`: offer id counter (`j-1`, `j-2`, ...; a won job keeps its offer's id).
+
+**Request for the Lead: scenario data has no place in the contract.** `StartingShop` carries the opening position only, and the UI calls `createGame(optionA, seed)`. So that the played game has wages and offers without a contract or UI change, `createGame(start, seed, rules?)` looks the data up by the StartingShop object (`src/sim/scenario.ts`): `optionA` gets Option A's wages, hire options, customer profiles and payment terms from `src/data/`; any other StartingShop, including a copy of `optionA` with different jobs, gets none unless the caller passes `rules`. `replay` takes the same optional argument. A cleaner home is a field on `StartingShop` or a scenario object the UI passes in.
+
 All other types come from the contract in `src/shared/game.ts`: `SimState` is the contract's `ShopState` plus `flow`, `buildView` returns a `ShopView`, moves are `ShopMove`, and phase checks read the contract's `MOVES_ANY_TIME` and `MOVES_IN_REVIEW` lists. `src/sim/types.ts` holds only `flow` and `MoveError`.
 
 ## 11a. Starting a game
 
-`createGame(start, seed)` takes the contract's `StartingShop` (the scenario's opening position from `src/data/`) and returns a `SimState` at tick 0, paused in week review. `createShop` is the same function under its old name. Crew is copied for every station that needs an operator (missing entries become 0). Each job keeps its `needDay`; if the starting data leaves it out, the sim sets it to the job's `promiseDay` (the promise was made to the customer's need date). The sim does not read the Designer's side exports such as `optionAOpeningOffers` to find it. Inspection sampling starts at 1 (every part) at each inspection station. Scripted customers that post later offers are game data the Designer keeps in `src/data/`; the sim reads them when quoting lands (issue #6).
+`createGame(start, seed, rules?)` takes the contract's `StartingShop` (the scenario's opening position from `src/data/`) and returns a `SimState` at tick 0, paused in week review, with the opening offers posted. `rules` is the scenario data beside the start (section 11). `createShop` is the same function under its old name. Crew is copied for every station that needs an operator (missing entries become 0). Each job keeps its `needDay`; if the starting data leaves it out, the sim sets it to the job's `promiseDay` (the promise was made to the customer's need date). The sim does not read the Designer's side exports such as `optionAOpeningOffers` to find it. Inspection sampling starts at 1 (every part) at each inspection station. Scripted customers that post offers are game data the Designer keeps in `src/data/`; the sim reads them as `rules` (sections 8a and 11).
 
 ## 12. Extension points
 
 - Yield and inspection (issue #5): defects are drawn when a lot finishes a step (`workStation` in `flow.ts`), using `catchRate` and sampling. `splitLot` currently leaves known and hidden defects on the original lot; #5 defines the split.
-- Cash and customers (issue #6): quoting, shipping finished lots, receivables at net-30, wages per crew member.
+- Escapes (issue #5): `shipFinishedJobs` in `cash.ts` already moves a job's undetected defects to `hiddenEscapes` when it ships. #5 decides when the customer reports them, how they count against the delivery record, and what `escapeCostsNextOrder` does.
+- Short shipments (issue #5): the invoice is for the parts in the job's lots when it ships. Once scrap removes parts, #5 decides whether a short job ships, waits for a make-up lot, or counts as late.

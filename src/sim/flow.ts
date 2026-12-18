@@ -241,7 +241,7 @@ function splitLot(s: SimState, lot: Lot, quantity: number): Lot {
 /**
  * Send a lot to the station for its current step. In-house stations are preferred over outside ones;
  * among in-house stations the one with the least work waiting relative to its capacity wins. A lot past its last step is
- * finished: it leaves every queue and waits to ship (shipping arrives with issue #6).
+ * finished: it leaves every queue and waits for the rest of its job, which ships whole (cash.ts).
  */
 export function routeLot(s: SimState, lot: Lot): void {
   const fam = familyOfLot(s, lot);

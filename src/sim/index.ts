@@ -7,7 +7,9 @@ export { buildView } from './view';
 export { computeLoads, findBottleneck, forwardHours, queueHours, weeklyCapacity, crewFactor, isChangeover } from './flow';
 export { hoursAvailable, inLoadWindow, runsAroundTheClock, SHIFT_START_HOUR, SHIFT_DAYS, SHIFT_HOURS } from './calendar';
 export { hashState, stableStringify } from './hash';
-export { MoveError, type SimState, type FlowState, type ActiveWork } from './types';
+export { deliveryScore, SCORE_WINDOW } from './cash';
+export { rulesFor, noRules, NET_DAYS } from './scenario';
+export { MoveError, type SimState, type FlowState, type ActiveWork, type OfficeState, type PayrollEntry, type ScenarioRules } from './types';
 export {
   TICKS_PER_WEEK,
   MOVES_ANY_TIME,

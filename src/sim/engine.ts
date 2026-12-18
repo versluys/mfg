@@ -10,8 +10,10 @@ import {
   type Station,
   type Tick,
 } from '../shared/game';
+import { addHire, collectReceipts, money, payWages, quote, refreshOffers, shipFinishedJobs } from './cash';
 import { computeLoads, crewFactor, findBottleneck, forwardHours, queuedLots, routeLot, stationHoursAt, workStation, round } from './flow';
-import { MoveError, type SimState } from './types';
+import { rulesFor } from './scenario';
+import { MoveError, type ScenarioRules, type SimState } from './types';
 
 const clone = <T>(x: T): T => structuredClone(x);
 
@@ -37,12 +39,15 @@ function validate(start: StartingShop): void {
 
 /**
  * A new game at tick 0 (Monday 00:00 of week 1), paused in week review so the player can release
- * work and buy before the clock starts.
+ * work, quote and buy before the clock starts. `rules` is the scenario's data beside the start (wages,
+ * hire options, customer profiles, payment terms); left out, the sim looks it up for the StartingShop
+ * (sim-spec 11). Customers whose first offer is due at the start post it here.
  */
-export function createGame(start: StartingShop, seed: number): SimState {
+export function createGame(start: StartingShop, seed: number, rules: ScenarioRules = rulesFor(start)): SimState {
   validate(start);
   const stations = clone(start.stations);
-  return {
+  const crew: Record<string, number> = Object.fromEntries(stations.filter(s => s.needsOperator).map(s => [s.id, start.crew[s.id] ?? 0]));
+  const s: SimState = {
     tick: 0,
     phase: 'week-review',
     turn: 1,
@@ -50,7 +55,7 @@ export function createGame(start: StartingShop, seed: number): SimState {
     seed,
     cash: start.cash,
     stations,
-    crew: Object.fromEntries(stations.filter(s => s.needsOperator).map(s => [s.id, start.crew[s.id] ?? 0])),
+    crew,
     overheadPerTurn: start.overheadPerTurn,
     families: clone(start.families),
     offers: clone(start.offers),
@@ -77,7 +82,17 @@ export function createGame(start: StartingShop, seed: number): SimState {
       events: [],
       nextLot: 0,
     },
+    office: {
+      rules: clone(rules),
+      // The starting crew is paid from the first week's end; nobody is paid in advance.
+      payroll: Object.fromEntries(Object.entries(crew).map(([id, n]) => [id, Array.from({ length: n }, () => ({ wage: rules.wages[id] ?? 0, paidThrough: 0 }))])),
+      deliveries: {},
+      startScore: Object.fromEntries(start.customers.map(c => [c.id, c.deliveryScore])),
+      nextOffer: 0,
+    },
   };
+  refreshOffers(s);
+  return s;
 }
 
 /** The phase a move is accepted in. */
@@ -115,17 +130,21 @@ export function applyMove(state: SimState, move: ShopMove): SimState {
       buyStation(s, move.station);
       break;
     case 'hire-operator': {
-      // Wages are part of cash flow (issue #6); here the person only adds the station's base hours.
       const st = s.stations.find(x => x.id === move.station);
       if (!st) throw new MoveError(`No station ${move.station}.`);
       if (st.cycleHours !== undefined) throw new MoveError(`${st.name} runs its cycles in clock time once loaded; another person adds no hours there.`);
       if (!st.needsOperator) throw new MoveError(`${st.name} runs unattended; another person adds no hours there.`);
       s.crew[st.id] = (s.crew[st.id] ?? 0) + 1;
-      s.flow.events.push(`Hired a person for ${st.name}: crew of ${s.crew[st.id]}, ${s.crew[st.id]! * st.hoursPerTurn} h a week.`);
+      const wage = addHire(s, st);
+      s.flow.events.push(
+        `Hired a person for ${st.name}: crew of ${s.crew[st.id]}, ${s.crew[st.id]! * st.hoursPerTurn} h a week.` +
+          (wage > 0 ? ` ${money(wage)} a week; this week's wage is paid now.` : ''),
+      );
       break;
     }
     case 'quote':
-      throw new MoveError('Quoting is not built yet (issue #6).');
+      quote(s, move.offer, move.pricePerPart, move.promiseDay);
+      break;
     case 'end-turn':
       s.phase = 'running';
       s.flow.events = [];
@@ -154,7 +173,8 @@ function release(s: SimState, jobId: string, lotSize: number, platesPerLot?: num
   const byPlate = platesPerLot !== undefined && perPlate !== undefined && Number.isInteger(perPlate) && perPlate >= 1;
   const size = byPlate ? platesPerLot * perPlate : lotSize;
   if (!byPlate && (!Number.isInteger(lotSize) || lotSize < 1)) throw new MoveError('Lot size must be a whole number of at least 1.');
-  // Material is paid when the job starts (design 4). Cash may go negative until issue #6 adds limits.
+  // Material is paid when the job starts (design 4). Cash may go below zero; what the game does then
+  // is not decided yet (sim-spec 8, a question for Eric).
   const material = fam.materialCostPerPart * job.quantity;
   s.cash -= material;
   s.ledger.push({ turn: s.turn, kind: 'material', amount: -material, job: job.id });
@@ -208,7 +228,10 @@ function buyStation(s: SimState, proto: Station): void {
   );
 }
 
-/** One game hour: outside lots come back, every station works its share of the hour, then lots move on. */
+/**
+ * One game hour: outside lots come back, every station works its share of the hour, then lots move on
+ * and finished jobs ship. At midnight customers whose invoices are due pay.
+ */
 function tickOnce(s: SimState): void {
   for (const lot of s.lots) {
     const due = s.flow.outsideDue[lot.id];
@@ -233,10 +256,15 @@ function tickOnce(s: SimState): void {
     routeLot(s, lot);
   }
   s.day = Math.floor(s.tick / 24);
+  shipFinishedJobs(s);
+  if (s.tick % 24 === 0) collectReceipts(s);
   if (s.tick % TICKS_PER_WEEK === 0) endWeek(s);
 }
 
-/** The week boundary: pay fixed station costs, roll the week's hours into utilization, pause for review. */
+/**
+ * The week boundary: pay fixed station costs, overhead and wages, roll the week's hours into
+ * utilization, close and post offers, pause for review.
+ */
 function endWeek(s: SimState): void {
   const week = s.turn;
   const fixed = s.stations.reduce((n, st) => n + st.costPerTurn, 0);
@@ -248,6 +276,7 @@ function endWeek(s: SimState): void {
     s.cash -= s.overheadPerTurn;
     s.ledger.push({ turn: week, kind: 'station', amount: -s.overheadPerTurn, note: 'Overhead' });
   }
+  const wages = payWages(s, week);
   s.flow.lastWorked = Object.fromEntries(s.stations.map(st => [st.id, round(s.flow.weekWorked[st.id] ?? 0)]));
   s.flow.lastAvailable = Object.fromEntries(s.stations.map(st => [st.id, round(s.flow.weekAvailable[st.id] ?? 0)]));
   s.flow.weekWorked = {};
@@ -265,10 +294,14 @@ function endWeek(s: SimState): void {
     );
   }
   if (fixed + s.overheadPerTurn > 0) s.flow.events.push(`Week ${week}: fixed costs $${fixed + s.overheadPerTurn} (stations $${fixed}, overhead $${s.overheadPerTurn}).`);
+  if (wages > 0) s.flow.events.push(`Week ${week}: wages ${money(wages)}.`);
+  const owed = s.receivables.reduce((n, r) => n + r.amount, 0);
+  s.flow.events.push(`Week ${week}: cash ${money(s.cash)} at the week's end` + (owed > 0 ? `, ${money(owed)} owed to the shop by customers.` : '.'));
   const b = findBottleneck(s);
   if (b) s.flow.events.push(`Week ${week}: most work in front of it relative to weekly capacity at ${s.stations.find(x => x.id === b)?.name}.`);
   s.turn = weekOf(s.tick);
   s.phase = 'week-review';
+  refreshOffers(s);
 }
 
 /**
@@ -300,8 +333,9 @@ export function replay(
   seed: number,
   moveLog: { tick: Tick; move: ShopMove }[],
   untilTick?: Tick,
+  rules: ScenarioRules = rulesFor(start),
 ): SimState {
-  let s = createGame(start, seed);
+  let s = createGame(start, seed, rules);
   const runTo = (t: Tick): void => {
     while (s.tick < t) {
       if (s.phase !== 'running') throw new Error(`Replay log is paused at tick ${s.tick} but the next move is at ${t}.`);
