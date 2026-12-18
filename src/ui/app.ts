@@ -6,7 +6,7 @@ import { h, term, usd } from './dom';
 import { FLOOR_W, Floor } from './floor';
 import { inspector, inspectorKey, jobsKey, jobsPanel } from './panels';
 import { review, type ReviewState } from './review';
-import { game } from './source';
+import type { GameSource } from './source';
 
 /** Game hours per real second at 1x. A week takes 42 seconds at 1x, about 10 at 4x. */
 const HOURS_PER_SECOND = 4;
@@ -20,13 +20,14 @@ export function clockLabel(tick: number): string {
   return `Week ${week}, ${DAYS[dow]} ${String(hour).padStart(2, '0')}:00`;
 }
 
-export function mount(root: HTMLElement): void {
+export function mount(root: HTMLElement, game: GameSource): void {
   let speed: number = 1;
   let selected: string | null = null;
   const rs: ReviewState = { tab: 'summary', offer: null, price: '', promise: '' };
 
   const submit = (m: ShopMove) => {
-    game.submit(m);
+    const err = game.submit(m);
+    if (err) showNotice(err);
     refreshPanels(true);
     if (overlay.childElementCount) renderReview();
   };
@@ -43,11 +44,19 @@ export function mount(root: HTMLElement): void {
   const jobsBox = h('div');
   const cashBox = h('div', { class: 'cashstrip' });
   const overlay = h('div', { class: 'overlay' });
+  // Moves the sim rejects show its own reason here for a few seconds.
+  const notice = h('span', { class: 'notice', role: 'status', 'aria-live': 'polite' });
+  let noticeTimer = 0;
+  function showNotice(text: string): void {
+    notice.textContent = `Not done: ${text}`;
+    notice.classList.add('on');
+    window.clearTimeout(noticeTimer);
+    noticeTimer = window.setTimeout(() => { notice.textContent = ''; notice.classList.remove('on'); }, 6000);
+  }
   const footText = h('span');
   const footer = h('footer', {},
     footText,
     ` \u00B7 build ${import.meta.env.VITE_SHA?.slice(0, 7) ?? 'local'}${import.meta.env.VITE_PR ? ` \u00B7 PR #${import.meta.env.VITE_PR}` : ''}`,
-    game.standIn ? h('span', { class: 'standin', title: 'The sim engine (#4) is not wired in yet. A local stand-in moves the parts: no defects, every quote is won.' }, 'stand-in data') : '',
     h('span', { class: 'keys' }, 'Keys: Space pause, 1 2 3 speed, Tab to a station and Enter to inspect. Terms like ', term('LPBF'), ' explain on hover.'));
 
   root.replaceChildren(
@@ -55,7 +64,7 @@ export function mount(root: HTMLElement): void {
       h('strong', { class: 'brand' }, 'First Article'),
       clock,
       h('span', { class: 'speeds', role: 'group', 'aria-label': 'Clock speed' }, speedBtns),
-      cashEl, owedEl),
+      cashEl, owedEl, notice),
     h('main', { class: 'layout' },
       h('div', { class: 'left' }, h('div', { class: 'floorwrap' }, floor.el), cashBox),
       h('aside', { class: 'right' }, inspectorBox, jobsBox)),
@@ -92,7 +101,8 @@ export function mount(root: HTMLElement): void {
   }
 
   function cont(): void {
-    game.submit({ type: 'end-turn' });
+    const err = game.submit({ type: 'end-turn' });
+    if (err) { showNotice(err); return; }
     overlay.replaceChildren();
     overlay.classList.remove('open');
     rs.tab = 'summary';

@@ -1,17 +1,53 @@
-// The one place the UI gets game state from and sends moves to.
-// Wiring this to the real sim (src/sim/index.ts) is the next issue after #21 and #22; then this is a one-line swap.
-import type { ShopMove, ShopView } from '../shared/game';
-import { fakeSource } from './fake-view';
+// The one place the UI gets game state from and sends moves to. It holds the sim state, steps it with
+// the sim's own step(), and applies moves through applyMove(). No game rules here.
+import { optionA } from '../data';
+import { applyMove, buildView, createGame, MoveError, step, type ShopMove, type ShopView, type SimState } from '../sim';
+
+/** Seed used when the URL has no ?seed=. Any whole number replays the same game with the same moves. */
+export const DEFAULT_SEED = 1;
 
 export interface GameSource {
   /** What the player can see right now. */
   view(): ShopView;
-  /** Submit one move. The source applies it through the sim; the UI never changes state itself. */
-  submit(move: ShopMove): void;
-  /** Advance the clock by some game hours. Stops early when the week ends and the review opens. */
+  /** Submit one move through the sim. Returns null if applied, or the sim's reason if it was rejected. */
+  submit(move: ShopMove): string | null;
+  /** Advance the clock by some game hours. The sim stops early when the week ends and the review opens. */
   step(hours: number): void;
-  /** True while the screens run on hand-written stand-in data instead of the sim. */
-  readonly standIn: boolean;
 }
 
-export const game: GameSource = fakeSource;
+/** The seed from a URL query string such as "?seed=42", or the default if it is missing or not a whole number. */
+export function seedFromSearch(search: string): number {
+  const raw = new URLSearchParams(search).get('seed');
+  if (raw === null || raw.trim() === '') return DEFAULT_SEED;
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 0 && n <= 0xffffffff ? n : DEFAULT_SEED;
+}
+
+/** A new Option A game on the real sim. */
+export function createSource(seed: number): GameSource {
+  let state: SimState = createGame(optionA, seed);
+  let cached: ShopView | null = null;
+  return {
+    view(): ShopView {
+      cached ??= buildView(state);
+      return cached;
+    },
+    submit(move: ShopMove): string | null {
+      try {
+        state = applyMove(state, move);
+        cached = null;
+        return null;
+      } catch (e) {
+        if (e instanceof MoveError) return e.message;
+        throw e;
+      }
+    },
+    step(hours: number): void {
+      const next = step(state, hours);
+      if (next !== state) {
+        state = next;
+        cached = null;
+      }
+    },
+  };
+}
