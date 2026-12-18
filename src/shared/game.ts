@@ -7,6 +7,10 @@
 export type Turn = number;
 /** A whole number of days since the game started. Delay costs and promise dates are in days (design 5.2). */
 export type Day = number;
+/** Game hours since the start. The sim advances one tick per game hour; a week is 168 ticks. */
+export type Tick = number;
+/** Ticks in one game week. The clock pauses for a week review at each multiple of this. */
+export const TICKS_PER_WEEK = 168;
 /** US dollars. */
 export type Usd = number;
 
@@ -38,8 +42,11 @@ export interface Station {
   process: ProcessId;
   /** Hours the station can work per turn (one week). Zero for outside processes. */
   hoursPerTurn: number;
-  /** Hours lost when the station switches to a different part family. */
+  /** Hours lost on a changeover. */
   setupHours: number;
+  /** What counts as a changeover: a new part family, or only a new material (a powder change on a printer).
+   *  Defaults to 'family'. */
+  setupOn?: 'family' | 'material';
   /** Parts processed together in one cycle. 1 means one at a time; a furnace loads many. */
   batchSize: number;
   /** Hours per cycle for batch stations, where cycle time does not depend on how full the batch is. */
@@ -50,7 +57,7 @@ export interface Station {
   purchasePrice?: Usd;
   /** Fixed cost per turn whether or not it runs (lease, power, maintenance). */
   costPerTurn: Usd;
-  /** Outside processes only: price per part and turns until the lot comes back. */
+  /** Outside processes only: price per part and weeks until the lot comes back (the sim counts it in ticks). */
   outside?: { pricePerPart: Usd; leadTurns: number };
 }
 
@@ -59,6 +66,8 @@ export type DefectOutcome = 'scrap' | 'rework';
 
 export interface RouteStep {
   process: ProcessId;
+  /** Name shown on screen, for example "Support removal". Several steps may share one process (and one station). */
+  label?: string;
   /** Hours of station time per part, excluding setup. Ignored for batch stations, which use cycleHours. */
   hoursPerPart: number;
   /** Chance a part comes out of this step defective at light load with no recent setup, 0 to 1.
@@ -69,11 +78,17 @@ export interface RouteStep {
   reworkToStep?: number;
   /** A part cannot ship until every required step is done (truth 1). Inspection steps may be optional. */
   required: boolean;
+  /** Inspection steps only: share of defective parts an inspection finds, 0 to 1, always below 1 (truth 3). */
+  catchRate?: number;
+  /** Batch steps only: parts of this family in one load (a furnace load is one build plate). */
+  partsPerLoad?: number;
 }
 
 export interface PartFamily {
   id: FamilyId;
   name: string;
+  /** Material, for example an alloy. A station with setupOn 'material' pays setup only when this changes. */
+  material?: string;
   /** Material bought when a job is released, per part. */
   materialCostPerPart: Usd;
   route: RouteStep[];
@@ -154,16 +169,33 @@ export interface StationLoad {
 }
 
 /**
+ * The clock runs continuously (Eric, Dec 17: Mini Metro style). At the end of each week the sim stops
+ * itself in 'week-review' so the player can quote and buy upgrades; 'running' resumes it.
+ */
+export type ClockPhase = 'running' | 'week-review';
+
+/** Which moves are accepted in which phase. Moves outside their phase are rejected by the sim. */
+export const MOVES_ANY_TIME = ['release', 'set-sampling', 'reorder-queue'] as const;
+export const MOVES_IN_REVIEW = ['quote', 'buy-station', 'hire-operator', 'end-turn'] as const;
+
+/**
  * What the player can see. Built by the sim from ShopState. It never contains hidden defects or a
  * customer's maximum price, so the UI cannot show what the shop does not know.
  */
 export interface ShopView {
+  /** Current game hour. */
+  tick: Tick;
+  phase: ClockPhase;
+  /** Week number, starting at 1. */
   turn: Turn;
   day: Day;
   seed: number;
   cash: Usd;
   stations: Station[];
-  operators: number;
+  /** People assigned to each station. Each person adds the station's base hours (labor is per station, design 5.6). */
+  crew: Record<StationId, number>;
+  /** Fixed cost per week not tied to a station (rent, insurance, software). */
+  overheadPerTurn: Usd;
   families: PartFamily[];
   offers: Omit<JobOffer, 'maxPricePerPart'>[];
   jobs: Job[];
@@ -194,17 +226,36 @@ export interface ShopState extends Omit<ShopView, 'offers' | 'loads' | 'bottlene
   lastFamily: Record<StationId, FamilyId | null>;
   /** Internal state of the seeded RNG. */
   rngState: number;
-  moveLog: { turn: Turn; move: ShopMove }[];
+  /** Every applied move with the tick it was applied at, so replay does not depend on how fast the UI ran the clock. */
+  moveLog: { tick: Tick; move: ShopMove }[];
 }
 
-/** Moves the player can make in Phase 1. */
+/**
+ * A scenario's opening position. src/data/ exports these and the sim builds a ShopState from one plus a
+ * seed. How scripted customers post later offers is game data, not contract, and stays in src/data/.
+ */
+export interface StartingShop {
+  cash: Usd;
+  stations: Station[];
+  /** People at each station that needs an operator. A station with no crew does no work. */
+  crew: Record<StationId, number>;
+  overheadPerTurn: Usd;
+  families: PartFamily[];
+  customers: CustomerRecord[];
+  /** Offers on the table at the start. */
+  offers: JobOffer[];
+  /** Jobs already won at the start. */
+  jobs: Job[];
+}
+
+/** Moves the player can make in Phase 1. 'end-turn' ends a week review and resumes the clock. */
 export type ShopMove =
   | { type: 'quote'; offer: JobId; pricePerPart: Usd; promiseDay: Day }
   | { type: 'release'; job: JobId; lotSize: number }
   | { type: 'set-sampling'; station: StationId; share: number }
   | { type: 'reorder-queue'; station: StationId; lots: LotId[] }
   | { type: 'buy-station'; station: Station }
-  | { type: 'hire-operator' }
+  | { type: 'hire-operator'; station: StationId }
   | { type: 'end-turn' };
 
 // ===== Phase 2: the network (design section 5) =====
