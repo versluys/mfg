@@ -189,7 +189,12 @@ export function computeLoads(s: SimState): StationLoad[] {
   return s.stations.map(st => {
     const avail = s.flow.lastAvailable[st.id] ?? 0;
     const worked = s.flow.lastWorked[st.id] ?? 0;
-    return { station: st.id, queueHours: round(queueHours(s, st)), utilization: avail > 0 ? round(worked / avail) : 0 };
+    return {
+      station: st.id,
+      queueHours: round(queueHours(s, st)),
+      forwardHours: round(forwardHours(s, st)),
+      utilization: avail > 0 ? round(worked / avail) : 0,
+    };
   });
 }
 

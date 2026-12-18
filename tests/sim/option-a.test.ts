@@ -40,8 +40,10 @@ function run(weeks = WEEKS, hireAtWeek?: number): { s: SimState; util: Record<st
   const bottleneck: (string | null)[] = [];
   for (let w = 1; w <= weeks; w++) {
     if (w === hireAtWeek) s = applyMove(s, { type: 'hire-operator', station: 'bench' });
-    s = applyMove(s, { type: 'release', job: `B${w}`, lotSize: 12 });
-    s = applyMove(s, { type: 'release', job: `M${w}`, lotSize: 6 });
+    // Released by plate, one plate per lot, as the UI does (issue #37). lotSize is what the UI sends
+    // alongside; the sim ignores it because the family has partsPerPlate.
+    s = applyMove(s, { type: 'release', job: `B${w}`, lotSize: 12, platesPerLot: 1 });
+    s = applyMove(s, { type: 'release', job: `M${w}`, lotSize: 6, platesPerLot: 1 });
     s = applyMove(s, { type: 'end-turn' });
     s = runToReview(s);
     util.push(Object.fromEntries(buildView(s).loads.map(l => [l.station, l.utilization])));
@@ -54,6 +56,19 @@ describe('Option A, 4 weeks, two bracket plates and one manifold plate released 
   const { s, util, bottleneck } = run();
   const view = buildView(s);
   const load = (id: string) => view.loads.find(l => l.station === id)!;
+
+  it('releases one plate per lot: bracket lots of 12, manifold lots of 6, from partsPerPlate', () => {
+    const r = applyMove(createGame(start(1), 1), { type: 'release', job: 'B1', lotSize: 999, platesPerLot: 1 });
+    expect(r.lots.filter(l => l.job === 'B1').map(l => l.quantity)).toEqual([12, 12]);
+    expect(r.flow.events.at(-1)).toContain('2 plates of 12, in lots of 1 plate (12 parts)');
+    const m = applyMove(r, { type: 'release', job: 'M1', lotSize: 999, platesPerLot: 1 });
+    expect(m.lots.filter(l => l.job === 'M1').map(l => l.quantity)).toEqual([6]);
+  });
+
+  it('every load in the view carries forwardHours; the bench has more coming back than waiting', () => {
+    expect(load('bench').forwardHours!).toBeCloseTo(forwardHours(s, s.stations.find(x => x.id === 'bench')!), 6);
+    expect(load('bench').forwardHours!).toBeGreaterThan(load('bench').queueHours);
+  });
 
   it('loads the contract StartingShop and runs to week 5', () => {
     expect(s.turn).toBe(WEEKS + 1);

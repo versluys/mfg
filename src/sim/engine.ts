@@ -99,7 +99,7 @@ export function applyMove(state: SimState, move: ShopMove): SimState {
   const s = clone(state);
   switch (move.type) {
     case 'release':
-      release(s, move.job, move.lotSize);
+      release(s, move.job, move.lotSize, move.platesPerLot);
       break;
     case 'set-sampling': {
       const st = s.stations.find(x => x.id === move.station);
@@ -135,25 +135,44 @@ export function applyMove(state: SimState, move: ShopMove): SimState {
   return s;
 }
 
-function release(s: SimState, jobId: string, lotSize: number): void {
+/**
+ * Release a won job to the floor (Eric, Dec 17: work is released in whole build plates). When
+ * platesPerLot is given and the family has partsPerPlate, each lot is platesPerLot x partsPerPlate
+ * parts and lotSize is ignored; the last lot holds what is left if the job is not whole plates.
+ * Otherwise lots are lotSize parts.
+ */
+function release(s: SimState, jobId: string, lotSize: number, platesPerLot?: number): void {
   const job = s.jobs.find(j => j.id === jobId);
   if (!job) throw new MoveError(`No job ${jobId}.`);
   if (job.status !== 'won') throw new MoveError(`Job ${jobId} is ${job.status}; only a won job can be released.`);
-  if (!Number.isInteger(lotSize) || lotSize < 1) throw new MoveError('Lot size must be a whole number of at least 1.');
+  if (platesPerLot !== undefined && (!Number.isInteger(platesPerLot) || platesPerLot < 1)) {
+    throw new MoveError('Plates per lot must be a whole number of at least 1.');
+  }
   const fam = s.families.find(f => f.id === job.family);
   if (!fam) throw new MoveError(`Job ${jobId} has unknown family ${job.family}.`);
+  const perPlate = fam.partsPerPlate;
+  const byPlate = platesPerLot !== undefined && perPlate !== undefined && Number.isInteger(perPlate) && perPlate >= 1;
+  const size = byPlate ? platesPerLot * perPlate : lotSize;
+  if (!byPlate && (!Number.isInteger(lotSize) || lotSize < 1)) throw new MoveError('Lot size must be a whole number of at least 1.');
   // Material is paid when the job starts (design 4). Cash may go negative until issue #6 adds limits.
   const material = fam.materialCostPerPart * job.quantity;
   s.cash -= material;
   s.ledger.push({ turn: s.turn, kind: 'material', amount: -material, job: job.id });
   job.status = 'released';
-  for (let left = job.quantity; left > 0; left -= lotSize) {
+  for (let left = job.quantity; left > 0; left -= size) {
     s.flow.nextLot += 1;
-    const lot: Lot = { id: `L${s.flow.nextLot}`, job: job.id, step: 0, quantity: Math.min(lotSize, left), station: null, knownDefects: 0, inWork: false };
+    const lot: Lot = { id: `L${s.flow.nextLot}`, job: job.id, step: 0, quantity: Math.min(size, left), station: null, knownDefects: 0, inWork: false };
     s.lots.push(lot);
     routeLot(s, lot);
   }
-  s.flow.events.push(`Released ${job.id}: ${job.quantity} ${fam.name} parts in lots of ${lotSize}, material $${material}.`);
+  if (byPlate) {
+    const plates = job.quantity / perPlate;
+    const plateText = Number.isInteger(plates) ? `${plates} plate${plates === 1 ? '' : 's'}` : `${plates.toFixed(1)} plates (the last one part full)`;
+    const lotText = `${platesPerLot} plate${platesPerLot === 1 ? '' : 's'} (${size} parts)`;
+    s.flow.events.push(`Released ${job.id}: ${job.quantity} ${fam.name} parts, ${plateText} of ${perPlate}, in lots of ${lotText}, material $${material}.`);
+  } else {
+    s.flow.events.push(`Released ${job.id}: ${job.quantity} ${fam.name} parts in lots of ${lotSize}, material $${material}.`);
+  }
 }
 
 function reorder(s: SimState, stationId: string, order: string[]): void {
