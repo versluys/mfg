@@ -4,7 +4,14 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { StartingShop } from '../shared/game';
-import { optionA, optionACustomerProfiles, optionAPlates, optionASettings, optionAWages } from './index';
+import {
+  optionA,
+  optionACustomerProfiles,
+  optionAOpeningOffers,
+  optionAPlates,
+  optionASettings,
+  optionAWages,
+} from './index';
 
 const shop: StartingShop = optionA;
 const profiles = optionACustomerProfiles;
@@ -107,5 +114,35 @@ describe('Option A data', () => {
     expect(revenue - material - fixed).toBeGreaterThan(0);
     // Weeks of fixed burn the starting cash covers: under 10, while the first receipt comes near week 7.
     expect(shop.cash / (fixed + material)).toBeLessThan(10);
+  });
+
+  it('opening book: 3 to 5 won jobs of known families and customers, due in weeks 2 to 6', () => {
+    // Week n is days 7(n-1) to 7n-1, so weeks 2 to 6 are days 7 to 41.
+    expect(shop.jobs.length).toBeGreaterThanOrEqual(3);
+    expect(shop.jobs.length).toBeLessThanOrEqual(5);
+    for (const j of shop.jobs) {
+      expect(j.status).toBe('won');
+      expect(shop.families.some((f) => f.id === j.family), `${j.id}: unknown family ${j.family}`).toBe(true);
+      expect(shop.customers.some((c) => c.id === j.customer), `${j.id}: unknown customer ${j.customer}`).toBe(true);
+      expect(j.promiseDay).toBeGreaterThanOrEqual(7);
+      expect(j.promiseDay).toBeLessThanOrEqual(41);
+      expect(j.quantity % optionAPlates[j.family]!.partsPerPlate, `${j.id}: not whole plates`).toBe(0);
+      const offer = optionAOpeningOffers.find((o) => o.id === j.offer);
+      expect(offer, `${j.id}: no offer ${j.offer}`).toBeDefined();
+      expect(offer!.needDay).toBe(j.promiseDay);
+      expect(offer!.family).toBe(j.family);
+      expect(offer!.quantity).toBe(j.quantity);
+      expect(shop.offers.some((o) => o.id === j.offer), 'opening offers stay off the board').toBe(false);
+    }
+    expect(new Set(shop.jobs.map((j) => j.id)).size).toBe(shop.jobs.length);
+  });
+
+  it('opening book: loads the bench about 1.6 times as hard as the printer, like the steady book', () => {
+    const demand: Record<string, number> = {};
+    for (const j of shop.jobs) demand[j.family] = (demand[j.family] ?? 0) + j.quantity;
+    const h = stationHours(demand);
+    const ratio = h.bench! / stationFor('bench')!.hoursPerTurn / (h.printer! / stationFor('print')!.hoursPerTurn);
+    expect(ratio).toBeGreaterThan(1.3);
+    expect(ratio).toBeLessThan(1.9);
   });
 });

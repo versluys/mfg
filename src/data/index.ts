@@ -4,6 +4,7 @@ export {
   optionA,
   optionACustomerProfiles,
   optionAHireOptions,
+  optionAOpeningOffers,
   optionAPlates,
   optionASettings,
   optionAWages,
