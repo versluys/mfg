@@ -237,3 +237,15 @@ Not opening issues until Eric picks. Listed so the pick is made with the cost in
 - [S6] Oak Ridge National Laboratory, "Post-build stress relief optimization for laser powder bed fusion 316H stainless steel" (650 C for up to 2 h gives the best balance). https://www.ornl.gov/publication/post-build-stress-relief-optimization-laser-powder-bed-fusion-316h-stainless-steel
 - [S7] OpenStax, *Additive Manufacturing Essentials*, section 2.7 "Supporting Processes" (binder jet curing at 150 to 260 C for a couple of hours; shrinkage up to 15% to 20% by volume; example sinter cycle with holds at 300 C, 600 C and 1400 C). https://openstax.org/books/additive-manufacturing-essentials/pages/2-7-supporting-processes
 - [S8] Metal AM magazine, "Separating metal AM parts from the build plate: an underestimated challenge" (bandsaw removal requires building at least 2 mm of additional stock). https://www.metal-am.com/?p=83326
+
+## Build notes for Option A (issue #13)
+
+Eric picked Option A on Dec 17. The build in `src/data/option-a.ts` differs from the table above in these ways, all `tuning`:
+
+- **Customer cadences tightened.** At the table's cadences (12 manifolds every 4 weeks, 24 brackets every 3, 10 nozzles every 6) the printer runs at about 32%, not the 55% claimed above, and the shop loses about $2,500 a week at steady state. The build uses 18 manifolds every 3 weeks, 24 brackets every 2 and 10 nozzles every 4: printer about 53%, bench about 84%, mill about 51%, inspection about 65%, furnace about 45%, and about $1,100 a week left after fixed costs and material, before scrap and rework.
+- **Depowder, saw and support removal are three route steps on one bench station**, so per-station labor still makes them compete for the one technician.
+- **Printer build setup (3 h per plate) is folded into printer hours per part.** A separate 6 h family-change setup stands for a powder change.
+- **Inspection stays at 15 owner hours.** Design 5.6 lists inspection at 40 h as an example of per-station labor; 15 h is what this option specified, and at 40 h inspection would never bind.
+- **Bench consumables of $50 a week added**, so fixed burn is $8,000 a week.
+
+At a full printer with an even mix, the bench needs about 133% of its hours, inspection about 131%, the mill about 104%, the furnace about 83%. Every people station is over before the printer is.
