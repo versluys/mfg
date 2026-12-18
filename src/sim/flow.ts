@@ -1,0 +1,294 @@
+// Material flow: queues, routing, station work, loads and the bottleneck. Owned by the Sim agent.
+import type { FamilyId, Lot, LotId, StationId, StationLoad } from '../shared/game';
+import { hoursAvailable } from './calendar';
+import { TICKS_PER_WEEK, type ActiveWork, type SimFamily, type SimRouteStep, type SimState, type SimStation, type Tick } from './types';
+
+const EPS = 1e-9;
+
+export function familyOfLot(s: SimState, lot: Lot): SimFamily {
+  const job = s.jobs.find(j => j.id === lot.job);
+  if (!job) throw new Error(`Lot ${lot.id} belongs to unknown job ${lot.job}`);
+  const fam = s.families.find(f => f.id === job.family);
+  if (!fam) throw new Error(`Job ${job.id} has unknown family ${job.family}`);
+  return fam;
+}
+
+function stepOf(s: SimState, lot: Lot): SimRouteStep | undefined {
+  return familyOfLot(s, lot).route[lot.step];
+}
+
+/** A batch station runs fixed cycles (cycleHours) that do not depend on how full the load is. */
+export function isBatch(st: SimStation): boolean {
+  return st.cycleHours !== undefined;
+}
+
+/**
+ * How many people's worth of base hours a station has. Design 5.6, assumption 2: labor is per station
+ * and people do not move. A station that needs an operator gets hoursPerTurn for each person in its
+ * crew and does nothing with none. A station that runs unattended gets its base hours with no crew.
+ */
+export function crewFactor(s: SimState, st: SimStation): number {
+  if (st.kind === 'outside') return 0;
+  return st.needsOperator ? Math.max(0, s.crew[st.id] ?? 0) : 1;
+}
+
+/** Station hours available in the hour starting at `tick`: the calendar times the crew. */
+export function stationHoursAt(s: SimState, st: SimStation, tick: Tick): number {
+  return crewFactor(s, st) * hoursAvailable(st, tick);
+}
+
+/** Weekly capacity in hours: base hours times the crew. */
+export function weeklyCapacity(s: SimState, st: SimStation): number {
+  return crewFactor(s, st) * st.hoursPerTurn;
+}
+
+/**
+ * True if running `next` after `last` is a changeover. With setupOn 'material' only a change of
+ * material counts (a powder change on a printer); otherwise any change of family does. A station
+ * that has never run pays setup on its first job.
+ */
+export function isChangeover(s: SimState, st: SimStation, last: FamilyId | null, next: FamilyId): boolean {
+  if (last === null) return true;
+  if (last === next) return false;
+  if (st.setupOn !== 'material') return true;
+  const mat = (id: FamilyId): string => {
+    const f = s.families.find(x => x.id === id);
+    return f?.material ?? id;
+  };
+  return mat(last) !== mat(next);
+}
+
+/** Parts in one load of a family's step at a batch station: the step's partsPerLoad, else the station's batchSize. */
+function loadSize(st: SimStation, step: SimRouteStep | undefined): number {
+  return Math.max(1, step?.partsPerLoad ?? st.batchSize);
+}
+
+/** Lots waiting in a station's queue, in queue order, excluding work the station has started. */
+export function queuedLots(s: SimState, stationId: StationId): Lot[] {
+  const active = new Set(s.flow.active[stationId]?.lots ?? []);
+  return s.lots.filter(l => l.station === stationId && !active.has(l.id));
+}
+
+/** Lots at a batch station grouped into loads of one family at one route step, in queue order. */
+function batchGroups(s: SimState, lots: Lot[]): { family: FamilyId; step: SimRouteStep | undefined; lots: Lot[] }[] {
+  const groups: { key: string; family: FamilyId; step: SimRouteStep | undefined; lots: Lot[] }[] = [];
+  for (const l of lots) {
+    const fam = familyOfLot(s, l);
+    const key = `${fam.id}#${l.step}`;
+    let g = groups.find(x => x.key === key);
+    if (!g) {
+      g = { key, family: fam.id, step: fam.route[l.step], lots: [] };
+      groups.push(g);
+    }
+    g.lots.push(l);
+  }
+  return groups;
+}
+
+/**
+ * Hours of work at a station: what is left of started work plus everything queued, with setup paid
+ * at each changeover in queue order. Batch stations count one cycle per full or partial load.
+ * These are station hours; a crew of two clears them twice as fast.
+ */
+export function queueHours(s: SimState, st: SimStation): number {
+  const active = s.flow.active[st.id];
+  let hours = active?.hoursLeft ?? 0;
+  let fam: FamilyId | null = s.lastFamily[st.id] ?? null;
+  const queue = queuedLots(s, st.id);
+  if (isBatch(st)) {
+    for (const g of batchGroups(s, queue)) {
+      if (isChangeover(s, st, fam, g.family)) hours += st.setupHours;
+      fam = g.family;
+      const parts = g.lots.reduce((n, l) => n + l.quantity, 0);
+      hours += Math.ceil(parts / loadSize(st, g.step)) * (st.cycleHours ?? 0);
+    }
+  } else {
+    for (const l of queue) {
+      const f = familyOfLot(s, l).id;
+      if (isChangeover(s, st, fam, f)) hours += st.setupHours;
+      fam = f;
+      hours += l.quantity * (stepOf(s, l)?.hoursPerPart ?? 0);
+    }
+  }
+  return hours;
+}
+
+export function computeLoads(s: SimState): StationLoad[] {
+  return s.stations.map(st => {
+    const avail = s.flow.lastAvailable[st.id] ?? 0;
+    const worked = s.flow.lastWorked[st.id] ?? 0;
+    return { station: st.id, queueHours: round(queueHours(s, st)), utilization: avail > 0 ? round(worked / avail) : 0 };
+  });
+}
+
+/**
+ * The station with the most work waiting relative to its weekly capacity (design 4). A station with
+ * work and no operator has zero capacity and is the bottleneck. Outside processes are not stations
+ * with capacity and are never the bottleneck. Ties go to the earlier station in the list.
+ */
+export function findBottleneck(s: SimState): StationId | null {
+  let best: StationId | null = null;
+  let bestRatio = 0;
+  for (const st of s.stations) {
+    if (st.kind === 'outside') continue;
+    const q = queueHours(s, st);
+    if (q <= EPS) continue;
+    const cap = weeklyCapacity(s, st);
+    const ratio = cap > 0 ? q / cap : Infinity;
+    if (ratio > bestRatio) {
+      bestRatio = ratio;
+      best = st.id;
+    }
+  }
+  return best;
+}
+
+function newLotId(s: SimState): LotId {
+  s.flow.nextLot += 1;
+  return `L${s.flow.nextLot}`;
+}
+
+/** Split `quantity` parts off a lot into a new lot placed right after it in the same queue. */
+function splitLot(s: SimState, lot: Lot, quantity: number): Lot {
+  // Hidden and known defects stay with the original lot until yield lands (issue #5) and defines a split.
+  const rest: Lot = { ...lot, id: newLotId(s), quantity, knownDefects: 0 };
+  lot.quantity -= quantity;
+  s.lots.splice(s.lots.indexOf(lot) + 1, 0, rest);
+  const at = s.flow.queuedAt[lot.id];
+  if (at !== undefined) s.flow.queuedAt[rest.id] = at;
+  return rest;
+}
+
+/**
+ * Send a lot to the station for its current step. In-house stations are preferred over outside ones;
+ * among in-house stations the one with the least work waiting relative to its capacity wins. A lot past its last step is
+ * finished: it leaves every queue and waits to ship (shipping arrives with issue #6).
+ */
+export function routeLot(s: SimState, lot: Lot): void {
+  const fam = familyOfLot(s, lot);
+  const step = fam.route[lot.step];
+  delete s.flow.queuedAt[lot.id];
+  if (!step) {
+    lot.station = null;
+    s.flow.events.push(`${lot.id} finished its route: ${lot.quantity} ${fam.name} parts ready to ship.`);
+    return;
+  }
+  const candidates = s.stations.filter(st => st.process === step.process);
+  const inHouse = candidates.filter(st => st.kind !== 'outside');
+  if (inHouse.length > 0) {
+    // Least work waiting relative to weekly capacity. A station with no crew is chosen only if every
+    // candidate has none, so a bought machine with nobody to run it does not swallow work.
+    const score = (st: SimStation): number => {
+      const cap = weeklyCapacity(s, st);
+      return cap > 0 ? queueHours(s, st) / cap : Infinity;
+    };
+    let pick = inHouse[0] as SimStation;
+    let best = score(pick);
+    for (const st of inHouse.slice(1)) {
+      const q = score(st);
+      if (q < best - EPS) {
+        pick = st;
+        best = q;
+      }
+    }
+    lot.station = pick.id;
+    s.flow.queuedAt[lot.id] = s.tick;
+    return;
+  }
+  const out = candidates[0];
+  if (!out || !out.outside) throw new Error(`No station runs process ${step.process}`);
+  const leadTicks = out.outside.leadTurns * TICKS_PER_WEEK;
+  const cost = out.outside.pricePerPart * lot.quantity;
+  lot.station = null;
+  s.flow.outsideDue[lot.id] = s.tick + leadTicks;
+  s.cash -= cost;
+  s.ledger.push({ turn: s.turn, kind: 'outside', amount: -cost, job: lot.job, note: `${lot.id} to ${out.name}` });
+  s.flow.events.push(`${lot.id} sent to ${out.name}: ${lot.quantity} parts, $${cost}, back in ${leadTicks} h.`);
+}
+
+/** Lots of `family` that will still need this station's process and are not already at such a station. */
+function moreComing(s: SimState, st: SimStation, family: FamilyId): boolean {
+  const sameProcess = new Set(s.stations.filter(x => x.process === st.process && x.kind !== 'outside').map(x => x.id));
+  return s.lots.some(l => {
+    if (l.station !== null && sameProcess.has(l.station)) return false;
+    const fam = familyOfLot(s, l);
+    if (fam.id !== family) return false;
+    return fam.route.slice(l.step).some(r => r.process === st.process);
+  });
+}
+
+/**
+ * Pick the next work for an idle station, or null if it should stay idle.
+ * - One-at-a-time stations take the lot at the head of the queue, adding setup on a changeover.
+ * - Batch stations load parts of one family at one step, up to the load size (the step's
+ *   partsPerLoad, else the station's batchSize), splitting a lot if needed. A load goes in when it is
+ *   full, when no more parts of that family are coming, or when a part in it has waited a full week
+ *   (168 h). Otherwise the station waits for the load to fill and tries the next family.
+ */
+function startWork(s: SimState, st: SimStation): ActiveWork | null {
+  const queue = queuedLots(s, st.id);
+  if (queue.length === 0) return null;
+  const last = s.lastFamily[st.id] ?? null;
+  if (!isBatch(st)) {
+    const head = queue[0] as Lot;
+    const fam = familyOfLot(s, head);
+    const setup = isChangeover(s, st, last, fam.id) ? st.setupHours : 0;
+    const hours = setup + head.quantity * (stepOf(s, head)?.hoursPerPart ?? 0);
+    s.lastFamily[st.id] = fam.id;
+    return { lots: [head.id], family: fam.id, hoursLeft: hours, parts: head.quantity };
+  }
+  for (const g of batchGroups(s, queue)) {
+    const size = loadSize(st, g.step);
+    const parts = g.lots.reduce((n, l) => n + l.quantity, 0);
+    const waitedWeek = g.lots.some(l => s.tick - (s.flow.queuedAt[l.id] ?? s.tick) >= TICKS_PER_WEEK);
+    if (parts < size && moreComing(s, st, g.family) && !waitedWeek) continue;
+    const load: LotId[] = [];
+    let n = 0;
+    for (const l of g.lots) {
+      if (n >= size) break;
+      if (n + l.quantity > size) splitLot(s, l, n + l.quantity - size);
+      load.push(l.id);
+      n += l.quantity;
+    }
+    const setup = isChangeover(s, st, last, g.family) ? st.setupHours : 0;
+    s.lastFamily[st.id] = g.family;
+    return { lots: load, family: g.family, hoursLeft: setup + (st.cycleHours ?? 0), parts: n };
+  }
+  return null;
+}
+
+/**
+ * Spend `hours` of a station's time. Finished lots are pushed onto `done` and move on after every
+ * station has worked this hour, so a lot passes through at most one station per hour.
+ * Returns the hours actually worked; the rest were idle.
+ */
+export function workStation(s: SimState, st: SimStation, hours: number, done: Lot[]): number {
+  let left = hours;
+  let worked = 0;
+  for (let guard = 0; left > EPS && guard < 1000; guard++) {
+    let a = s.flow.active[st.id] ?? null;
+    if (!a) {
+      a = startWork(s, st);
+      if (!a) break;
+      s.flow.active[st.id] = a;
+    }
+    const spend = Math.min(left, a.hoursLeft);
+    a.hoursLeft -= spend;
+    left -= spend;
+    worked += spend;
+    if (a.hoursLeft <= EPS) {
+      for (const id of a.lots) {
+        const lot = s.lots.find(l => l.id === id);
+        if (lot) done.push(lot);
+      }
+      s.flow.active[st.id] = null;
+      // Finished lots leave the queue view now so the station does not pick them again this hour.
+      for (const lot of done) if (lot.station === st.id) lot.station = null;
+    }
+  }
+  return worked;
+}
+
+export function round(x: number): number {
+  return Math.round(x * 1e6) / 1e6;
+}
