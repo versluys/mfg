@@ -193,11 +193,16 @@ function buildFamily(f: FamilyNumbers): PartFamily {
     name: f.name,
     material: f.material,
     materialCostPerPart: f.materialCostPerPart,
+    partsPerPlate: f.partsPerPlate, // labeled where each family sets it below
     route,
   };
 }
 
-/** The plate numbers of a family, kept beside the contract family for release sizing and checks. */
+/**
+ * The plate numbers of a family, kept beside the contract family. The contract PartFamily now holds
+ * partsPerPlate (issue #36); build hours and setup per plate stay here because the contract does not
+ * hold them. Both read the same FamilyNumbers, so each value has one source.
+ */
 const plateOf = (f: FamilyNumbers): PlateNumbers => ({
   partsPerPlate: f.partsPerPlate,
   buildHoursPerPlate: f.buildHoursPerPlate,
@@ -326,10 +331,11 @@ const customerProfiles: CustomerProfile[] = [
 
 // Jobs already won when the game starts, so there is flow to run before quoting (issue #6) exists.
 //
-// Id convention: each opening job's id is 'ob-<n>' and its `offer` field is the same string. The
-// matching JobOffer, which carries the customer's needDay, is in optionAOpeningOffers below (not in
-// optionA.offers, so it never shows on the board as an open offer). For the opening book the promise
-// was made to the customer's need date, so promiseDay equals needDay.
+// Id convention: each opening job's id is 'ob-<n>' and its `offer` field is the same string. Each job
+// carries the customer's needDay itself (issue #36). The matching JobOffer is still exported as
+// optionAOpeningOffers (not in optionA.offers, so it never shows on the board as an open offer); it
+// holds the same needDay from the same row. For the opening book the promise was made to the
+// customer's need date, so promiseDay equals needDay.
 //
 // Days count from day 0 at the start of week 1, so week n is days 7(n-1) to 7n-1. Need dates fall in
 // weeks 4 to 6. Quantities are whole plates. Prices sit a little under each customer's starting
@@ -368,6 +374,7 @@ const openingJobs: Job[] = openingBook.map((j) => ({
   family: j.family,
   quantity: j.quantity,
   pricePerPart: j.pricePerPart,
+  needDay: j.needDay,
   promiseDay: j.needDay,
   status: 'won',
 }));
@@ -423,13 +430,16 @@ export const optionAHireOptions: HireOption[] = [
   { role: 'Inspector', station: 'inspection', wagePerTurn: 1_600 }, // tuning: loaded weekly cost
 ];
 
-/** The accepted offers behind the opening book jobs, matched by id. They carry each job's needDay. */
+/** The accepted offers behind the opening book jobs, matched by id. Each job also carries its needDay. */
 export const optionAOpeningOffers: JobOffer[] = openingOffers;
 
 /** How each scripted customer posts offers. */
 export const optionACustomerProfiles: CustomerProfile[] = customerProfiles;
 
-/** Build plate numbers per family. The print and furnace route steps are derived from these. */
+/**
+ * Build plate numbers per family. The print and furnace route steps are derived from these.
+ * partsPerPlate here always equals the contract family's partsPerPlate (same FamilyNumbers source).
+ */
 export const optionAPlates: Record<FamilyId, PlateNumbers> = Object.fromEntries(
   familyNumbers.map((f) => [f.id, plateOf(f)]),
 );
