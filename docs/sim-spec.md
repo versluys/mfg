@@ -37,11 +37,36 @@ How many station hours exist in a given game hour. This is what makes post-proce
 
 ## 3. Crew (design 5.6, assumption 2)
 
-- Labor is per station. `crew[station]` is the number of people at a station that needs an operator. Each person adds the station's base hours: weekly capacity is `hoursPerTurn x crew`, and in each shift hour the station works `crew` times the calendar hours. People do not move to where work piles up.
+- Labor is per station. `crew[station]` is the number of people at a station that needs an operator. Each person adds the station's base hours. People do not move to where work piles up. Which hours those are depends on the shift they work (section 3a).
 - A station that needs an operator and has no crew does nothing. A bought station starts with no crew, so buying a second bench without hiring someone for it changes nothing.
 - A station that runs unattended works its base hours with no crew. Hiring for it is rejected.
 - A batch station needs no crew to start a load (issue #25), whatever its `needsOperator` says. Hiring for it is rejected: once loaded it runs in clock time, and another person adds nothing.
-- `hire-operator` adds one person to a named station. What that person costs is in section 8.
+- `hire-operator` adds one person to a named station, on the shift that has room (section 3a). What that person costs is in section 8.
+
+## 3a. Shifts and overtime (Eric, Dec 18; design 4; issue #54)
+
+One machine does one job at a time. Before this rule a second machinist doubled the mill inside the day shift; that was false and is gone.
+
+**Shifts.** A station with `peoplePerShift` p has room for p people at once.
+
+- The day shift fills first: `min(crew, p)` people. The rest work the second shift, up to p more. `hire-operator` with both shifts full is refused and changes nothing.
+- A person works the station's daily hours, `hoursPerTurn / 5`: on the day shift from 08:00, on the second shift from 16:00 and never past midnight. A 40 h mill with two machinists runs 08:00 to 24:00 on weekdays. A 15 h inspection station with two people runs 08:00 to 11:00 and 16:00 to 19:00.
+- In any one clock hour the station does at most p hours of work.
+- A station with no `peoplePerShift` keeps everyone on the day shift and has no limit, exactly as before. Test shops rely on this.
+- A person hired for a bought second machine is that machine's first person, so they work days.
+- Two shifts at most (`MAX_SHIFTS`). A third shift is an open question for Eric (design, question 4).
+
+**Overtime.** The `set-overtime` move sets a crewed station's weekend overtime to 0 (none), 1 (Saturday) or 2 (Saturday and Sunday). It is accepted while the clock runs and stays on until it is switched off.
+
+- On an overtime day everyone on the station's crew works their own shift hours, as on a weekday.
+- Unattended and batch stations, and a station with no crew, refuse it.
+- No fatigue or defect effect. Overtime costs pay and nothing else (design, question 5).
+
+**The furnace.** A load may start in any hour when someone is working in the building: the day shift as before (issue #25), and now any hour a second shift or weekend overtime puts a person at any station (`canLoadAt`). A second-shift inspector who works 16:00 to 19:00 opens those three hours, not the whole evening.
+
+**Capacity.** `weeklyCapacity` is `hoursPerTurn` times the people who have a shift to work, times `1 + overtime days / 5`. The bottleneck ranking, routing between like stations and utilization all use it or the hours actually available.
+
+**For the screens.** `src/sim/index.ts` exports `staffedAt(view, tick)` (is anyone working in that hour), `stationHoursFor(view, station, tick)` (a station's hours in that hour with its crew and overtime), `canLoadAt`, `shiftCrew`, `personHours` and `crewHoursAt`. `hoursAvailable(station, tick)` and `inLoadWindow(tick)` keep their old meaning, one person's day shift, so the screens built on them keep working until the UI moves over (issue #59). Until then a mill on the second shift is drawn as "off shift" while it works.
 
 ## 4. Stations, queues and work (design 4)
 
@@ -73,9 +98,9 @@ A station with `cycleHours` is a batch station. A cycle takes `cycleHours` howev
 
 ### Loaded on shift, run in real hours (Eric, Dec 17; issue #25)
 
-- **Load window.** A batch station starts a load only in an hour that begins inside the day shift: weekdays, 08:00 to 16:00 (the shift calendar of section 2; rule constants `SHIFT_START_HOUR` 8, `SHIFT_HOURS` 8, `SHIFT_DAYS` 5). A person loads the furnace.
+- **Load window.** A batch station starts a load only in an hour that begins inside the day shift: weekdays, 08:00 to 16:00 (the shift calendar of section 2; rule constants `SHIFT_START_HOUR` 8, `SHIFT_HOURS` 8, `SHIFT_DAYS` 5). A person loads the furnace. Since issue #54 a load may also start in any other hour when someone is working in the building, on a second shift or on weekend overtime (section 3a).
 - **Clock time.** Once started, a cycle runs `setup (if a changeover) + cycleHours` of clock time straight through, nights and weekends included. A 10 h cycle loaded Monday 08:00 is done at 18:00; one loaded Friday 15:00 is done Saturday 01:00.
-- **Consequences.** A load ready at 16:00 or later waits for the next weekday morning; one ready Friday evening waits for Monday 08:00. A 10 h cycle started at 08:00 ends after the shift, so the next load waits for tomorrow: at most one 10 h load starts per weekday.
+- **Consequences.** A load ready at 16:00 or later waits for the next weekday morning; one ready Friday evening waits for Monday 08:00. A 10 h cycle started at 08:00 ends after the shift, so the next load waits for tomorrow: at most one 10 h load starts per weekday. With a second shift in the building that changes: the 08:00 load is out at 18:00 and a second can go in the same evening, so two loads a weekday become possible. The furnace's `hoursPerTurn` (50 in Option A, five loads) is still what ranks it for the bottleneck, so with a second shift the ranking understates what the furnace can do. That number is the Designer's; flagged in the PR for #58.
 - **Known simplification.** Loading and unloading take no one's time. The bench technician's load time is not modeled yet, so loading the furnace costs the bench nothing.
 - `hoursPerTurn` of a batch station (Option A: 50) is the Designer's statement of how many cycle hours it can run in a week. The sim uses it only as the weekly capacity for the bottleneck ranking and routing (section 4 and 7); the clock itself is set by the load window and `cycleHours`.
 
@@ -107,6 +132,8 @@ Money moves on the hour a thing happens, never on a schedule the player can shif
 - `buy-station`: `purchasePrice` paid at once. Kind `purchase`. The station's `costPerTurn` is charged from the end of the week it is bought in.
 - At each week boundary, for the week that just ended: every station's `costPerTurn` and the shop's `overheadPerTurn` (two entries of kind `station`), then wages (kind `labor`, one entry per station that has paid people).
 - **Wages.** Each person on a station's crew has a weekly wage. The starting crew is paid the scenario's wage for their station (`optionAWages`: technician, machinist, and the owner at zero). A person hired later is paid the scenario's hire option for that station's process (`optionAHireOptions`), so a hired inspector costs the inspector wage, not the owner's zero, and a person for a bought second bench costs the technician wage.
+- **Second shift premium.** A person on the second shift is paid the day wage times `1 + secondShiftPremium` from the scenario (Option A: 20%, set by Eric). The premium is fixed when they are hired.
+- **Overtime pay.** For each weekend hour a person is in on overtime they earn `overtimeRate` (Option A: 1.5, the US Fair Labor Standards Act floor) times their own hourly rate, which is their weekly wage over the station's `hoursPerTurn`. A second-shift person's rate already carries the premium, so their overtime hour costs 1.8 times the day rate. People are paid for coming in whether or not work was waiting. Overtime is paid at the week boundary as kind `labor` with the note "Overtime, <station>", and hours after the switch is turned off are not paid. The owner at inspection is paid nothing, so the owner's overtime is free (design, question 6).
 - **`hire-operator` costs cash now.** The new person's first week is paid at the moment of hiring (kind `hire`). At that week's end they are not paid again; from the next week on they are paid with everyone else. The scenario data holds no separate hiring fee, so the sim charges none. If a scenario lists hire options and none fits the station's process, the hire is rejected; the sim does not invent a wage. A shop started with no scenario data pays no wages (test shops).
 
 **Money in**
@@ -147,7 +174,7 @@ At sensitivity 0.5, a record that has fallen from 0.80 to 0.72 lowers a $100 max
 
 ## 9. The player's view
 
-`buildView(state)` builds the view field by field. It never carries hidden defects, hidden escapes, the RNG state, a customer's maximum price, the scenario's customer profiles, the payroll, `lastFamily`, the move log or the sim's flow and office bookkeeping. `lastTurnEvents` is a plain account of what happened since the clock last resumed: lots released, sent out, back, finished, jobs shipped and paid, quotes answered, offers posted and closed, and at each week boundary each station's hours worked, work waiting, the fixed costs, wages, cash and what customers owe. No advice.
+`buildView(state)` builds the view field by field. It never carries hidden defects, hidden escapes, the RNG state, a customer's maximum price, the scenario's customer profiles, the payroll, `lastFamily`, the move log or the sim's flow and office bookkeeping. What the shop's own people cost is the player's to know: `labor` gives, for each crewed station, the people on each shift, the weekly wages, the cost of one overtime day and the shift and wage of the next hire (absent when both shifts are full or the scenario has nobody to hire). `overtime` gives the switch for each station. `lastTurnEvents` is a plain account of what happened since the clock last resumed: lots released, sent out, back, finished, jobs shipped and paid, quotes answered, offers posted and closed, and at each week boundary each station's hours worked, work waiting, the fixed costs, wages, cash and what customers owe. No advice.
 
 ## 10. Randomness
 

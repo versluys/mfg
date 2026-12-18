@@ -5,7 +5,7 @@
 // back, hours worked this week, who is on the payroll, each customer's last deliveries). It is listed
 // in docs/sim-spec.md as a possible contract request.
 import type { CustomerProfile, HireOption } from '../data/types';
-import type { CustomerId, FamilyId, LotId, ShopState, StationId, Tick, Turn, Usd } from '../shared/game';
+import type { CustomerId, FamilyId, LotId, OvertimeDays, ShopState, StationId, Tick, Turn, Usd } from '../shared/game';
 
 /** A unit of work a station has started and not finished: one lot, or one furnace load. */
 export interface ActiveWork {
@@ -48,6 +48,10 @@ export interface ScenarioRules {
   customerProfiles: CustomerProfile[];
   /** Days after delivery that a customer pays (net-30 is 30). */
   paymentTermsDays: number;
+  /** Extra pay on the second shift, as a share of the day wage (0.2 is 20% more). */
+  secondShiftPremium: number;
+  /** What an overtime hour pays, as a multiple of the person's own hourly rate. */
+  overtimeRate: number;
 }
 
 /** One person on the payroll of a station. */
@@ -61,8 +65,11 @@ export interface PayrollEntry {
 /** The front office: payroll, customers' delivery history and the offer counter. */
 export interface OfficeState {
   rules: ScenarioRules;
-  /** The people at each station, in hiring order. Its length always equals crew[station]. */
+  /** The people at each station, in hiring order. Its length always equals crew[station]. The first
+   *  peoplePerShift of them work the day shift and the rest the second (issue #54). */
   payroll: Record<StationId, PayrollEntry[]>;
+  /** Overtime pay earned at each station so far this week, paid at the week boundary. */
+  overtimeDue: Record<StationId, Usd>;
   /** Each customer's most recent deliveries, oldest first, true when shipped on or before the promise day. */
   deliveries: Record<CustomerId, boolean[]>;
   /** Each customer's delivery record at the start of the game. */
@@ -73,6 +80,8 @@ export interface OfficeState {
 
 /** The sim's full state: the contract's ShopState plus the private flow and office bookkeeping. */
 export interface SimState extends ShopState {
+  /** Weekend overtime switched on for each station. Always present in the sim; optional in the contract. */
+  overtime: Record<StationId, OvertimeDays>;
   flow: FlowState;
   office: OfficeState;
 }

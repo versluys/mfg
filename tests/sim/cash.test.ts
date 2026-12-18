@@ -343,11 +343,13 @@ describe('Option A, the real starting shop', () => {
     expect(s.cash).toBe(optionA.cash - fixed - optionAWages.bench! - optionAWages.mill!);
   });
 
-  it('a hired inspector is paid the inspector wage, not the owner\u2019s zero', () => {
+  it('a hired inspector is paid the inspector wage, not the owner\u2019s zero, with the second shift premium', () => {
+    // Inspection takes one person per shift and the owner has the day shift, so the hire works the
+    // second shift: $1,600 plus 20% (issue #54).
     let s = applyMove(createGame(optionA, 1), { type: 'hire-operator', station: 'inspection' });
-    expect(s.ledger.at(-1)).toMatchObject({ kind: 'hire', amount: -1_600 });
+    expect(s.ledger.at(-1)).toMatchObject({ kind: 'hire', amount: -1_920 });
     s = run(run(s));
-    expect(s.ledger.filter(e => e.turn === 2 && e.kind === 'labor').map(e => e.amount)).toEqual([-1_500, -1_700, -1_600]);
+    expect(s.ledger.filter(e => e.turn === 2 && e.kind === 'labor').map(e => e.amount)).toEqual([-1_500, -1_700, -1_920]);
   });
 
   it('a copy of the start with other jobs gets no scenario data unless it is passed in', () => {

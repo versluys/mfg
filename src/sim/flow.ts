@@ -11,7 +11,7 @@ import {
   type StationLoad,
   type Tick,
 } from '../shared/game';
-import { hoursAvailable, inLoadWindow } from './calendar';
+import { canLoadAt, crewHoursAt, hoursAvailable, isCrewed, shiftCrew, SHIFT_DAYS } from './calendar';
 import type { ActiveWork, SimState } from './types';
 
 const EPS = 1e-9;
@@ -42,11 +42,18 @@ export function isBatch(st: Station): boolean {
 export function crewFactor(s: SimState, st: Station): number {
   if (st.kind === 'outside') return 0;
   if (isBatch(st)) return 1;
-  return st.needsOperator ? Math.max(0, s.crew[st.id] ?? 0) : 1;
+  if (!st.needsOperator) return 1;
+  // People with a place to work: both shifts, up to the station's room on each (issue #54).
+  const split = shiftCrew(st, s.crew[st.id] ?? 0);
+  return split.day + split.second;
 }
 
-/** Station hours available in the hour starting at `tick`: the calendar times the crew. */
+/**
+ * Station hours available in the hour starting at `tick`. A crewed station gets them from its people,
+ * shift by shift, with any weekend overtime (calendar.ts); the others from the plain calendar.
+ */
 export function stationHoursAt(s: SimState, st: Station, tick: Tick): number {
+  if (isCrewed(st)) return crewHoursAt(st, s.crew[st.id] ?? 0, s.overtime[st.id] ?? 0, tick);
   return crewFactor(s, st) * hoursAvailable(st, tick);
 }
 
@@ -56,7 +63,9 @@ export function stationHoursAt(s: SimState, st: Station, tick: Tick): number {
  * and route lots. Its utilization is measured against all 168 clock hours instead.
  */
 export function weeklyCapacity(s: SimState, st: Station): number {
-  return crewFactor(s, st) * st.hoursPerTurn;
+  // Each weekend day of overtime adds one more day of everyone's hours.
+  const overtime = isCrewed(st) ? (s.overtime[st.id] ?? 0) / SHIFT_DAYS : 0;
+  return crewFactor(s, st) * st.hoursPerTurn * (1 + overtime);
 }
 
 /**
@@ -303,7 +312,8 @@ function moreComing(s: SimState, st: Station, family: FamilyId): boolean {
  *   partsPerLoad, else the station's batchSize), splitting a lot if needed. A load goes in when it is
  *   full, when no more parts of that family are coming, or when a part in it has waited a full week
  *   (168 h). Otherwise the station waits for the load to fill and tries the next family. A load only
- *   starts during the day shift (weekdays 08:00 to 16:00); once started it runs in clock time.
+ *   starts while someone is in the building (the day shift, a second shift or weekend overtime); once
+ *   started it runs in clock time.
  */
 function startWork(s: SimState, st: Station): ActiveWork | null {
   const queue = queuedLots(s, st.id);
@@ -317,8 +327,9 @@ function startWork(s: SimState, st: Station): ActiveWork | null {
     s.lastFamily[st.id] = fam.id;
     return { lots: [head.id], family: fam.id, hoursLeft: hours, parts: head.quantity };
   }
-  // A person loads the furnace, so a load starts only on the day shift (issue #25).
-  if (!inLoadWindow(s.tick)) return null;
+  // A person loads the furnace, so a load starts only while someone is in: the day shift (issue #25),
+  // a second shift, or weekend overtime (issue #54).
+  if (!canLoadAt(s, s.tick)) return null;
   for (const g of batchGroups(s, queue)) {
     const size = loadSize(st, g.step);
     const parts = g.lots.reduce((n, l) => n + l.quantity, 0);
