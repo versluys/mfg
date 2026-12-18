@@ -1,3 +1,11 @@
 // Designer data, loaded by Sim and QA. Owned by the Designer.
-export { optionA } from './option-a';
+// optionA is the contract StartingShop. The other exports are game data the contract leaves to src/data/.
+export {
+  optionA,
+  optionACustomerProfiles,
+  optionAHireOptions,
+  optionAPlates,
+  optionASettings,
+  optionAWages,
+} from './option-a';
 export type * from './types';
