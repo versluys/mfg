@@ -13,6 +13,10 @@ routes = [{ pattern = "mfg.versluys.us", custom_domain = true }]
 [build]
 command = "npm run build"
 
+# Cloudflare Workers Builds runs `npx wrangler preview` for non-production branches, and that command
+# needs this block to exist. It can stay empty: assets and compatibility settings stay at the top level.
+[previews]
+
 [assets]
 directory = "./dist"
 not_found_handling = "single-page-application"
