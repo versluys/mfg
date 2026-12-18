@@ -41,14 +41,19 @@ export function cashWeeks(view: ShopView, ahead: number, overlay?: CashOverlay):
   return weeks;
 }
 
+let hatchIds = 0;
+
 export function cashTimeline(view: ShopView, width: number, height: number, overlay?: CashOverlay): HTMLElement {
   const weeks = cashWeeks(view, 9, overlay);
-  const top = 20, bottom = height - 22, left = 58, right = width - 44;
+  const top = 30, bottom = height - 22, left = 58, right = width - 16;
   const lo = Math.min(0, ...weeks.map(w => Math.min(w.cash, w.out + w.extraOut)));
   const hi = Math.max(1, ...weeks.map(w => Math.max(w.cash, w.inn + w.extraIn)));
   const y = (v: number) => bottom - ((v - lo) / (hi - lo)) * (bottom - top);
   const colW = (right - left) / weeks.length;
   const svg = s('svg', { viewBox: `0 0 ${width} ${height}`, width, height, class: 'cash', role: 'img', 'aria-label': 'Cash timeline by week' });
+  const hatch = `hatch${++hatchIds}`;
+  svg.append(s('defs', {}, s('pattern', { id: hatch, width: 6, height: 6, patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(45)' },
+    s('line', { x1: 0, y1: 0, x2: 0, y2: 6, class: 'hatchline' }))));
 
   const step = niceStep((hi - lo) / 4);
   for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) {
@@ -56,8 +61,12 @@ export function cashTimeline(view: ShopView, width: number, height: number, over
       s('text', { x: left - 6, y: y(v) + 4, 'text-anchor': 'end', class: 'small' }, usd(v)));
   }
   const todayX = left + (view.turn - 1) * colW;
-  svg.append(s('rect', { x: todayX, y: top - 8, width: right - todayX, height: bottom - top + 8, class: 'futurebg' }),
-    s('text', { x: todayX + 4, y: top + 2, class: 'small' }, 'projected'));
+  // The projected weeks sit under a hatched band; its label lives in the header row above the plot,
+  // so the low-point label inside the plot can never cover it.
+  svg.append(s('rect', { x: todayX, y: top - 6, width: right - todayX, height: bottom - top + 6, class: 'futurebg', fill: `url(#${hatch})` }),
+    s('line', { x1: todayX, x2: todayX, y1: 6, y2: bottom, class: 'today' }),
+    s('text', { x: todayX + 6, y: 15, class: 'small' }, 'projected'));
+  if (view.turn > 1) svg.append(s('text', { x: todayX - 6, y: 15, 'text-anchor': 'end', class: 'small' }, 'actual'));
 
   const pts: string[] = [];
   let lowest: Week | null = null;
@@ -86,14 +95,16 @@ export function cashTimeline(view: ShopView, width: number, height: number, over
   }
   if (lowest) {
     const lx = left + (lowest.t - 1) * colW + colW / 2;
-    svg.append(s('text', { x: lx, y: y(lowest.cash) - 8, 'text-anchor': 'middle', class: `small strong${lowest.cash < 0 ? ' over' : ''}` }, `low ${usd(lowest.cash)}`));
+    const above = y(lowest.cash) - 9;
+    const ly = above < top + 10 ? y(lowest.cash) + 17 : above;
+    svg.append(s('text', { x: Math.max(left + 44, Math.min(lx, right - 40)), y: ly, 'text-anchor': 'middle', class: `small strong halo${lowest.cash < 0 ? ' over' : ''}` }, `low ${usd(lowest.cash)}`));
   }
 
   return h('figure', { class: 'cashfig' }, svg,
     h('figcaption', { class: 'small' },
       h('span', { class: 'key out' }), ' money out  ',
       h('span', { class: 'key in' }), ' money in  ',
-      h('span', { class: 'key line' }), annotate(' cash at week end. Shaded weeks are projected: last week\u2019s station and labor costs repeat, receivables arrive on their net-30 due day, no new material.'),
+      h('span', { class: 'key line' }), annotate(' cash at week end. Hatched weeks are projected: last week\u2019s station and labor costs repeat, receivables arrive on their net-30 due day, no new material.'),
       overlay ? h('span', {}, '  ', h('span', { class: 'key ifwon' }), ` ${overlay.label}.`) : null));
 }
 

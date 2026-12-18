@@ -1,10 +1,12 @@
-// The app shell: header with the clock and speed controls, the live floor, side panels, the cash
-// strip, and the week review. Drives the clock with requestAnimationFrame and source.step(hours).
-// On a phone the clock sits in a bottom bar, the station and jobs panels open as full-screen sheets,
-// and the week review fills the screen (layout.ts, styles.css).
+// The app shell: header with the clock and speed controls, the live floor, the dashboard and side
+// panels, the cash chart, and the week review. Drives the clock with requestAnimationFrame and
+// source.step(hours). On a phone the clock sits in a bottom bar, a dashboard strip stays under the
+// header, the station and jobs panels open as full-screen sheets, and the week review fills the
+// screen (layout.ts, styles.css).
 import type { ShopMove } from '../shared/game';
 import { cashTimeline } from './cash-timeline';
-import { h, term, usd } from './dom';
+import { dashboard, dashboardKey, dashStrip, ScrapWeek } from './dashboard';
+import { h, term } from './dom';
 import { FLOOR_W, Floor, type FloorMode } from './floor';
 import { isCompact, isPortrait, onLayoutChange, widthOf } from './layout';
 import { inspector, inspectorKey, jobsKey, jobsPanel } from './panels';
@@ -17,11 +19,11 @@ const HOURS_PER_SECOND = 4;
 const SPEEDS = [0, 1, 2, 4] as const;
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
-export function clockLabel(tick: number): string {
+export function clockLabel(tick: number, short = false): string {
   const week = Math.floor(tick / 168) + 1;
   const dow = Math.floor((tick % 168) / 24);
   const hour = tick % 24;
-  return `Week ${week}, ${DAYS[dow]} ${String(hour).padStart(2, '0')}:00`;
+  return `${short ? 'Wk' : 'Week'} ${week}${short ? '' : ','} ${DAYS[dow]} ${String(hour).padStart(2, '0')}:00`;
 }
 
 export function mount(root: HTMLElement, game: GameSource): void {
@@ -42,25 +44,28 @@ export function mount(root: HTMLElement, game: GameSource): void {
   };
 
   const floor = new Floor(id => { selected = id; refreshPanels(true); if (isCompact()) openSheet('station'); });
-  const clock = h('span', { class: 'clock', 'aria-live': 'off' });
-  const cashEl = h('span', { class: 'stat' });
-  const owedEl = h('span', { class: 'stat' });
+  const clock = h('span', { class: 'clock num', 'aria-live': 'off' });
+  const scrap = new ScrapWeek();
   const speedBtns = SPEEDS.map((sp, i) => h('button', {
     type: 'button', class: 'speed', title: sp === 0 ? 'Pause (Space or 0)' : `${sp}x speed (${i})`,
     'aria-label': sp === 0 ? 'Pause' : `${sp}x speed`, onclick: () => setSpeed(sp),
   }, sp === 0 ? '\u275A\u275A' : `${sp}x`));
   const inspectorBox = h('div', { class: 'sheet-station' });
+  const dashBox = h('div', { class: 'sheet-jobs' });
   const jobsBox = h('div', { class: 'sheet-jobs' });
+  // The phone's dashboard strip: always visible, a tap opens the full dashboard and jobs sheet.
+  const strip = h('button', { type: 'button', class: 'strip', 'aria-label': 'Dashboard: open cash, scrap and jobs', onclick: () => openSheet(sheet === 'jobs' ? null : 'jobs') });
   const sheetTitle = h('strong', {});
   const sheetHead = h('div', { class: 'sheethead' }, sheetTitle,
     h('button', { type: 'button', class: 'close', 'aria-label': 'Close', onclick: () => openSheet(null) }, 'Close'));
-  const aside = h('aside', { class: 'right' }, sheetHead, inspectorBox, jobsBox);
-  const jobsBtn = h('button', { type: 'button', class: 'barbtn', title: 'Open or close the jobs list', onclick: () => openSheet(sheet === 'jobs' ? null : 'jobs') }, 'Jobs');
+  const aside = h('aside', { class: 'right' }, sheetHead, dashBox, inspectorBox, jobsBox);
+  const jobsBtn = h('button', { type: 'button', class: 'barbtn jobsbtn', title: 'Open or close the jobs list', onclick: () => openSheet(sheet === 'jobs' ? null : 'jobs') }, 'Jobs');
   const reviewBtn = h('button', { type: 'button', class: 'barbtn primary-bar', title: 'Back to the week review', onclick: () => { reviewHidden = false; renderReview(); } }, 'Review');
   const cashBox = h('div', { class: 'cashstrip' });
   const overlay = h('div', { class: 'overlay' });
   // Moves the sim rejects show its own reason here for a few seconds.
   const floorWrap = h('div', { class: 'floorwrap' }, floor.el);
+  const floorHead = h('div', { class: 'floorhead' }, h('h2', {}, 'Floor'), floor.legend);
   const notice = h('span', { class: 'notice', role: 'status', 'aria-live': 'polite' });
   let noticeTimer = 0;
   function showNotice(text: string): void {
@@ -72,9 +77,9 @@ export function mount(root: HTMLElement, game: GameSource): void {
   const footText = h('span');
   const footer = h('footer', {},
     footText,
-    ` \u00B7 build ${import.meta.env.VITE_SHA?.slice(0, 7) ?? 'local'}${import.meta.env.VITE_PR ? ` \u00B7 PR #${import.meta.env.VITE_PR}` : ''}`,
-    h('span', { class: 'keys' }, 'Keys: Space pause, 1 2 3 speed, Tab to a station and Enter to inspect. Terms like ', term('LPBF'), ' explain on hover or tap.'),
-    h('span', { class: 'tapkeys' }, 'Tap a station to inspect it. Tap a dotted term or a bar to see what it means.'));
+    h('span', {}, `build ${import.meta.env.VITE_SHA?.slice(0, 7) ?? 'local'}${import.meta.env.VITE_PR ? `, PR #${import.meta.env.VITE_PR}` : ''}`),
+    h('span', { class: 'keys' }, 'Keys: Space pause, 1 2 3 speed, Tab to a station and Enter to inspect. Dotted terms like ', term('LPBF'), ' explain on hover or tap.'),
+    h('span', { class: 'tapkeys' }, 'Tap a station to inspect it. Tap a dotted term, a queue line or a number to see what it means.'));
 
   root.replaceChildren(
     h('header', { class: 'top' },
@@ -83,9 +88,11 @@ export function mount(root: HTMLElement, game: GameSource): void {
         clock,
         h('span', { class: 'speeds', role: 'group', 'aria-label': 'Clock speed' }, speedBtns),
         reviewBtn, jobsBtn),
-      h('span', { class: 'dash' }, cashEl, owedEl), notice),
+    ),
+    notice,
+    strip,
     h('main', { class: 'layout' },
-      h('div', { class: 'left' }, floorWrap, cashBox),
+      h('div', { class: 'left' }, floorHead, floorWrap, cashBox),
       aside),
     footer,
     overlay);
@@ -104,13 +111,16 @@ export function mount(root: HTMLElement, game: GameSource): void {
     aside.dataset.sheet = which ?? '';
     document.body.classList.toggle('noscroll', which !== null && isCompact());
     jobsBtn.classList.toggle('on', which === 'jobs');
-    sheetTitle.textContent = which === 'jobs' ? 'Jobs' : 'Station';
+    sheetTitle.textContent = which === 'jobs' ? 'Cash, scrap and jobs' : 'Station';
     if (which) aside.scrollTop = 0;
   }
 
   let mode: FloorMode = { vertical: false, width: FLOOR_W };
   function measure(): void {
-    mode = isCompact() ? { vertical: isPortrait(), width: Math.max(560, widthOf(floorWrap, 820) - 2) } : { vertical: false, width: FLOOR_W };
+    const w = widthOf(floorWrap, isCompact() ? 820 : FLOOR_W);
+    mode = isCompact()
+      ? { vertical: isPortrait(), width: isPortrait() ? Math.max(340, w) : Math.max(600, w), compact: true }
+      : { vertical: false, width: Math.max(760, w) };
     if (!isCompact() && sheet) openSheet(null);
   }
   measure();
@@ -125,16 +135,19 @@ export function mount(root: HTMLElement, game: GameSource): void {
   let resizeTimer = 0;
   window.addEventListener('resize', () => { window.clearTimeout(resizeTimer); resizeTimer = window.setTimeout(relayout, 150); });
 
-  let inspKey = '', jKey = '', cKey = '';
+  let inspKey = '', jKey = '', cKey = '', dKey = '';
   function refreshPanels(force = false): void {
     const v = game.view();
     const sel = selected ?? v.bottleneck;
     const ik = inspectorKey(v, sel);
     if (force || ik !== inspKey) { inspKey = ik; inspectorBox.replaceChildren(inspector(v, sel, submit)); }
+    scrap.observe(v);
+    const dk = dashboardKey(v);
+    if (force || dk !== dKey) { dKey = dk; dashBox.replaceChildren(dashboard(v, scrap)); strip.replaceChildren(...dashStrip(v)); }
     const jk = jobsKey(v);
     if (force || jk !== jKey) { jKey = jk; jobsBox.replaceChildren(jobsPanel(v, submit)); }
     const ck = `${v.turn}|${v.cash}|${v.receivables.length}`;
-    if (force || ck !== cKey) { cKey = ck; cashBox.replaceChildren(h('h2', {}, 'Cash by week'), cashTimeline(v, isCompact() ? widthOf(cashBox, 374) - 16 : FLOOR_W - 14, isCompact() ? 210 : 240)); }
+    if (force || ck !== cKey) { cKey = ck; cashBox.replaceChildren(h('h2', {}, 'Cash by week'), cashTimeline(v, Math.max(300, widthOf(cashBox, 374) - 2), isCompact() ? 210 : 220)); }
   }
 
   function renderReview(): void {
@@ -199,14 +212,11 @@ export function mount(root: HTMLElement, game: GameSource): void {
     wasReview = reviewing;
     reviewBtn.classList.toggle('on', reviewing && reviewHidden);
 
-    clock.textContent = clockLabel(v.tick);
+    clock.textContent = clockLabel(v.tick, mode.compact === true);
     clock.classList.toggle('paused', speed === 0 || reviewing);
-    cashEl.textContent = `Cash ${usd(v.cash)}`;
-    cashEl.classList.toggle('over', v.cash < 0);
-    owedEl.textContent = `Owed to shop ${usd(v.receivables.reduce((a, r) => a + r.amount, 0))}`;
     floor.update(v, selected ?? v.bottleneck, now, mode);
     refreshPanels();
-    footText.textContent = `Seed ${v.seed} \u00B7 turn ${v.turn} \u00B7 tick ${v.tick} h`;
+    footText.textContent = `Seed ${v.seed}, turn ${v.turn}, tick ${v.tick} h`;
     requestAnimationFrame(frame);
   }
   refreshPanels(true);
