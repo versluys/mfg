@@ -17,6 +17,7 @@ import { review, type ReviewState } from './review';
 import { Scene, type SceneMode } from './scene';
 import type { GameSource } from './source';
 import { installTips } from './tips';
+import { Tracker } from './tracker';
 
 /** Clock speeds. How long a game hour takes at 1x is in pace.ts: a weekday is 45 seconds, a week about 4 min 43 s. */
 const SPEEDS = [0, 1, 2, 4] as const;
@@ -80,9 +81,21 @@ export function mount(root: HTMLElement, game: GameSource): void {
   const overlay = h('div', { class: 'overlay' });
   // Moves the sim rejects show its own reason here for a few seconds.
   const floorWrap = h('div', { class: 'floorwrap' }, floor.el);
+  // The job tracker slides in from the left over the shop view; on a phone it is a full-screen sheet.
+  const trackBtn = h('button', { type: 'button', class: 'trackbtn', title: 'Open or close the job tracker (J)', 'aria-expanded': 'false', onclick: () => setTracker(!tracker.open) }, 'Job tracker', h('kbd', {}, 'J'));
+  const tracker = new Tracker(
+    id => { if (isCompact()) setTracker(false); if (selected !== id) select(id); },
+    () => setTracker(false));
+  function setTracker(open: boolean): void {
+    tracker.setOpen(open, game.view());
+    trackBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    trackBtn.classList.toggle('on', open);
+    if (isCompact()) document.body.classList.toggle('noscroll', open || sheet !== null);
+    if (!open) trackBtn.focus({ preventScroll: true });
+  }
   // On a phone the load board sits here, under the floor (beside it in landscape).
   const loadSlot = h('div', { class: 'loadslot' });
-  const floorHead = h('div', { class: 'floorhead' }, h('h2', {}, 'Floor'), floor.legend);
+  const floorHead = h('div', { class: 'floorhead' }, h('h2', {}, 'Floor'), trackBtn, floor.legend);
   const notice = h('span', { class: 'notice', role: 'status', 'aria-live': 'polite' });
   let noticeTimer = 0;
   function showNotice(text: string): void {
@@ -95,7 +108,7 @@ export function mount(root: HTMLElement, game: GameSource): void {
   const footer = h('footer', {},
     footText,
     h('span', {}, `build ${import.meta.env.VITE_SHA?.slice(0, 7) ?? 'local'}${import.meta.env.VITE_PR ? `, PR #${import.meta.env.VITE_PR}` : ''}`),
-    h('span', { class: 'keys' }, 'Keys: Space pause, 1 2 3 speed, Tab to a station and Enter to open its queue, Esc to close it. Dotted terms like ', term('LPBF'), ' explain on hover or tap.'),
+    h('span', { class: 'keys' }, 'Keys: Space pause, 1 2 3 speed, J job tracker, Tab to a station and Enter to open its queue, Esc to close it. Dotted terms like ', term('LPBF'), ' explain on hover or tap.'),
     h('span', { class: 'tapkeys' }, 'Each plate is one lot: on the dashed tape it is waiting, on the machine it is in work. A dark floor is off shift. Tap a station or its lane to open its queue. Tap a dotted term or the week strip to see what it means.'));
 
   root.replaceChildren(
@@ -109,7 +122,7 @@ export function mount(root: HTMLElement, game: GameSource): void {
     notice,
     strip,
     h('main', { class: 'layout' },
-      h('div', { class: 'left' }, floorHead, h('div', { class: 'floorrow' }, floorWrap, loadSlot), cashBox),
+      h('div', { class: 'left' }, floorHead, h('div', { class: 'floorrow' }, floorWrap, loadSlot, tracker.el), cashBox),
       aside),
     footer,
     overlay);
@@ -218,6 +231,7 @@ export function mount(root: HTMLElement, game: GameSource): void {
     const t = e.target as HTMLElement;
     if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA') return;
     if (e.key === 'Escape' && sheet) { openSheet(null); return; }
+    if (e.key === 'Escape' && tracker.open && !overlay.classList.contains('open')) { setTracker(false); return; }
     if (e.key === 'Escape' && selected && !overlay.classList.contains('open')) { select(null); return; }
     const reviewing = overlay.classList.contains('open');
     if (reviewing) {
@@ -227,6 +241,7 @@ export function mount(root: HTMLElement, game: GameSource): void {
       return;
     }
     if (e.key === ' ' && t.tagName !== 'BUTTON' && t.getAttribute('role') !== 'button') { setSpeed(speed === 0 ? lastSpeed : 0); e.preventDefault(); }
+    if (e.key.toLowerCase() === 'j' && !e.ctrlKey && !e.metaKey && !e.altKey) { setTracker(!tracker.open); e.preventDefault(); return; }
     const idx = ['0', '1', '2', '3'].indexOf(e.key);
     if (idx >= 0) setSpeed(SPEEDS[idx] ?? 1);
   });
@@ -252,6 +267,7 @@ export function mount(root: HTMLElement, game: GameSource): void {
     clock.classList.toggle('paused', speed === 0 || reviewing);
     floor.update(v, selected, now, mode);
     loadBoard.update(v, selected);
+    tracker.update(v);
     syncHud();
     refreshPanels();
     footText.textContent = `Seed ${v.seed}, turn ${v.turn}, tick ${v.tick} h`;
