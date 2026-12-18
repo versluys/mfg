@@ -13,6 +13,11 @@ export interface GameSource {
   submit(move: ShopMove): string | null;
   /** Advance the clock by some game hours. The sim stops early when the week ends and the review opens. */
   step(hours: number): void;
+  /**
+   * What the player would see after a move, without making it: the sim's own answer, so a screen can
+   * say what a move does in facts and hold no rule. Returns the sim's reason if it would be rejected.
+   */
+  preview(move: ShopMove): ShopView | string;
 }
 
 /** The seed from a URL query string such as "?seed=42", or the default if it is missing or not a whole number. */
@@ -47,6 +52,15 @@ export function createSource(seed: number): GameSource {
       if (next !== state) {
         state = next;
         cached = null;
+      }
+    },
+    preview(move: ShopMove): ShopView | string {
+      try {
+        // applyMove returns a new state and leaves this one as it was.
+        return buildView(applyMove(state, move));
+      } catch (e) {
+        if (e instanceof MoveError) return e.message;
+        throw e;
       }
     },
   };
