@@ -11,14 +11,14 @@ import { h, term } from './dom';
 import { StationHud } from './hud';
 import { isCompact, isPortrait, onLayoutChange, widthOf } from './layout';
 import { LoadBoard } from './loadboard';
+import { advance } from './pace';
 import { inspector, inspectorKey, jobsKey, jobsPanel } from './panels';
 import { review, type ReviewState } from './review';
 import { Scene, type SceneMode } from './scene';
 import type { GameSource } from './source';
 import { installTips } from './tips';
 
-/** Game hours per real second at 1x. A week takes 42 seconds at 1x, about 10 at 4x. */
-const HOURS_PER_SECOND = 4;
+/** Clock speeds. How long a game hour takes at 1x is in pace.ts: a weekday is 45 seconds, a week about 4 min 43 s. */
 const SPEEDS = [0, 1, 2, 4] as const;
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
@@ -239,9 +239,9 @@ export function mount(root: HTMLElement, game: GameSource): void {
     last = now;
     let v = game.view();
     if (v.phase === 'running' && speed > 0) {
-      acc += dt * HOURS_PER_SECOND * speed;
-      const whole = Math.floor(acc);
-      if (whole > 0) { acc -= whole; game.step(whole); v = game.view(); }
+      const due = advance(acc, v.tick, dt, speed);
+      acc = due.carried;
+      if (due.hours > 0) { game.step(due.hours); v = game.view(); }
     }
     const reviewing = v.phase === 'week-review';
     if (reviewing && !wasReview) { acc = 0; reviewHidden = false; renderReview(); }
