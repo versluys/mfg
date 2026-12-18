@@ -15,7 +15,7 @@
 // Acronyms: LPBF, laser powder bed fusion (a laser melts metal powder layer by layer on a steel build
 // plate). 316L and 17-4PH are two common stainless steels.
 
-import type { CustomerRecord, FamilyId, PartFamily, RouteStep, StartingShop, Station } from '../shared/game';
+import type { CustomerRecord, FamilyId, Job, JobOffer, PartFamily, RouteStep, StartingShop, Station } from '../shared/game';
 import type { CustomerProfile, HireOption, PlateNumbers, ScenarioSettings, StartingWages } from './types';
 
 // ---------- Stations ----------
@@ -322,6 +322,65 @@ const customerProfiles: CustomerProfile[] = [
   },
 ];
 
+// ---------- Opening book (issue #27) ----------
+
+// Jobs already won when the game starts, so there is flow to run before quoting (issue #6) exists.
+//
+// Id convention: each opening job's id is 'ob-<n>' and its `offer` field is the same string. The
+// matching JobOffer, which carries the customer's needDay, is in optionAOpeningOffers below (not in
+// optionA.offers, so it never shows on the board as an open offer). For the opening book the promise
+// was made to the customer's need date, so promiseDay equals needDay.
+//
+// Days count from day 0 at the start of week 1, so week n is days 7(n-1) to 7n-1. Need dates fall in
+// weeks 4 to 6. Quantities are whole plates. Prices sit a little under each customer's starting
+// maximum, as if quoted to win.
+//
+// Load this book puts on the shop (computed from the tuning values above): about 365 printer hours
+// (about 43% of six weeks of printer) against about 164 bench hours (about 68% of six weeks of one
+// technician). Bench over printer is about 1.6, the same ratio as the steady order book (84% over 53%).
+// The first bracket job is the tight one: 24 brackets need about 47 bench hours, more than a week of
+// the one technician, against a day 21 need date. Release everything at once and the bench queue
+// decides who ships late.
+
+interface OpeningJob {
+  n: number;
+  customer: string;
+  family: FamilyId;
+  quantity: number;
+  pricePerPart: number;
+  needDay: number;
+}
+
+const openingBook: OpeningJob[] = [
+  { n: 1, customer: 'industrial', family: 'bracket', quantity: 24, pricePerPart: 350, needDay: 21 }, // tuning: two plates, due end of week 3
+  { n: 2, customer: 'hydraulic', family: 'manifold', quantity: 18, pricePerPart: 600, needDay: 28 }, // tuning: three plates, due end of week 4
+  { n: 3, customer: 'industrial', family: 'bracket', quantity: 36, pricePerPart: 350, needDay: 35 }, // tuning: three plates, due end of week 5
+  { n: 4, customer: 'process', family: 'nozzle', quantity: 10, pricePerPart: 480, needDay: 38 }, // tuning: one plate, mid week 6
+  { n: 5, customer: 'hydraulic', family: 'manifold', quantity: 12, pricePerPart: 600, needDay: 41 }, // tuning: two plates, last day of week 6
+];
+
+const openingId = (j: OpeningJob): string => `ob-${j.n}`;
+
+const openingJobs: Job[] = openingBook.map((j) => ({
+  id: openingId(j),
+  offer: openingId(j),
+  customer: j.customer,
+  family: j.family,
+  quantity: j.quantity,
+  pricePerPart: j.pricePerPart,
+  promiseDay: j.needDay,
+  status: 'won',
+}));
+
+const openingOffers: JobOffer[] = openingBook.map((j) => ({
+  id: openingId(j),
+  customer: j.customer,
+  family: j.family,
+  quantity: j.quantity,
+  needDay: j.needDay,
+  expiresTurn: 0, // tuning: already accepted before the game starts
+}));
+
 // ---------- The whole starting shop ----------
 
 /** Option A's opening position as the contract StartingShop. The sim builds a ShopState from it and a seed. */
@@ -337,7 +396,7 @@ export const optionA: StartingShop = {
   families: familyNumbers.map(buildFamily),
   customers,
   offers: [], // the first offers come from customerProfiles at turn 0
-  jobs: [], // a new shop has no won jobs
+  jobs: openingJobs, // the opening book above
 };
 
 // ---------- Data beside the start (not contract) ----------
@@ -363,6 +422,9 @@ export const optionAHireOptions: HireOption[] = [
   { role: 'Machinist', station: 'mill', wagePerTurn: 1_700 }, // tuning: loaded weekly cost
   { role: 'Inspector', station: 'inspection', wagePerTurn: 1_600 }, // tuning: loaded weekly cost
 ];
+
+/** The accepted offers behind the opening book jobs, matched by id. They carry each job's needDay. */
+export const optionAOpeningOffers: JobOffer[] = openingOffers;
 
 /** How each scripted customer posts offers. */
 export const optionACustomerProfiles: CustomerProfile[] = customerProfiles;
