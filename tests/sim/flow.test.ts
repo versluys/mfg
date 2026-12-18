@@ -197,8 +197,11 @@ describe('outside processes', () => {
       s = step(s, 1);
     }
     // Back at the start of tick sent+168 and into inspection, which may finish it in that same hour.
+    // A finished job ships at once and its lot leaves the floor (issue #6).
     expect(s.tick).toBe(sent + 169);
-    expect(s.lots[0]!.step).toBeGreaterThanOrEqual(2);
+    const lot = s.lots[0];
+    if (lot) expect(lot.step).toBeGreaterThanOrEqual(2);
+    else expect(s.jobs[0]!.status).toBe('shipped');
     expect(s.flow.events.some(e => e.includes('came back'))).toBe(true);
   });
 });

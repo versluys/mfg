@@ -2,8 +2,10 @@
 //
 // Everything the UI can see comes from the contract in src/shared/game.ts. This file holds only the
 // bookkeeping the contract has no field for (work in progress at a station, when an outside lot comes
-// back, hours worked this week). It is listed in docs/sim-spec.md as a possible contract request.
-import type { FamilyId, LotId, ShopState, StationId, Tick } from '../shared/game';
+// back, hours worked this week, who is on the payroll, each customer's last deliveries). It is listed
+// in docs/sim-spec.md as a possible contract request.
+import type { CustomerProfile, HireOption } from '../data/types';
+import type { CustomerId, FamilyId, LotId, ShopState, StationId, Tick, Turn, Usd } from '../shared/game';
 
 /** A unit of work a station has started and not finished: one lot, or one furnace load. */
 export interface ActiveWork {
@@ -34,9 +36,45 @@ export interface FlowState {
   nextLot: number;
 }
 
-/** The sim's full state: the contract's ShopState plus the private flow bookkeeping. */
+/**
+ * Game data a scenario keeps beside its StartingShop in src/data/: what each person costs, who can be
+ * hired, how scripted customers post offers and when customers pay. The Designer owns the numbers; the
+ * sim only reads them. A shop started without it has no wages and no scripted offers.
+ */
+export interface ScenarioRules {
+  /** Weekly loaded cost of each person in the starting crew, by station. */
+  wages: Record<StationId, Usd>;
+  hireOptions: HireOption[];
+  customerProfiles: CustomerProfile[];
+  /** Days after delivery that a customer pays (net-30 is 30). */
+  paymentTermsDays: number;
+}
+
+/** One person on the payroll of a station. */
+export interface PayrollEntry {
+  /** Loaded weekly cost. */
+  wage: Usd;
+  /** Last week already paid for. A person hired in the review of week w is paid for week w at once. */
+  paidThrough: Turn;
+}
+
+/** The front office: payroll, customers' delivery history and the offer counter. */
+export interface OfficeState {
+  rules: ScenarioRules;
+  /** The people at each station, in hiring order. Its length always equals crew[station]. */
+  payroll: Record<StationId, PayrollEntry[]>;
+  /** Each customer's most recent deliveries, oldest first, true when shipped on or before the promise day. */
+  deliveries: Record<CustomerId, boolean[]>;
+  /** Each customer's delivery record at the start of the game. */
+  startScore: Record<CustomerId, number>;
+  /** Counter for new offer ids. */
+  nextOffer: number;
+}
+
+/** The sim's full state: the contract's ShopState plus the private flow and office bookkeeping. */
 export interface SimState extends ShopState {
   flow: FlowState;
+  office: OfficeState;
 }
 
 /** Thrown when a move is not legal right now. The message says why in plain words. */
