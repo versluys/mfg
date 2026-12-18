@@ -20,7 +20,7 @@ describe('contract gate', () => {
 describe('clock contract', () => {
   it('every Phase 1 move belongs to exactly one phase list', async () => {
     const { MOVES_ANY_TIME, MOVES_IN_REVIEW } = await import('../../src/shared/game');
-    const all = ['quote', 'release', 'set-sampling', 'reorder-queue', 'buy-station', 'hire-operator', 'end-turn'];
+    const all = ['quote', 'release', 'set-sampling', 'reorder-queue', 'set-overtime', 'buy-station', 'hire-operator', 'end-turn'];
     const listed = [...MOVES_ANY_TIME, ...MOVES_IN_REVIEW] as string[];
     expectTypeOf<ShopView>().toHaveProperty('phase');
     expectTypeOf<ShopView>().toHaveProperty('tick');

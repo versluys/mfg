@@ -22,6 +22,7 @@ The player's own shop as a flow of material (design section 4). Played in plain 
 - Screens: live factory floor with parts flowing, pause and speed controls, queues and the bottleneck; week review panel; quote desk with cost buildup and cash timeline, turn summary that says what happened and why (UI).
 - Truth tests for design section 2, items 1, 2, 3, 5, 7 and 8 (QA).
 - Phone layout for every screen, portrait and landscape, touch only (Eric, Dec 17).
+- Second shift and weekend overtime (Eric, Dec 18; issue #54): people per shift on each station, a second shift at a 20% premium that can load the furnace, and overtime as a switch per station. Contract first (Lead), then numbers (Designer), the rule (Sim), screens (UI) and a truth test (QA).
 - Exit: Eric plays 20 game weeks and can say from play where his bottleneck was, why it moved, and why he ran short of cash while profitable.
 
 ## Phase 2: Network dynamics

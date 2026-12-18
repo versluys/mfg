@@ -53,6 +53,12 @@ export interface Station {
   cycleHours?: number;
   /** True if the station runs only while an operator is assigned. */
   needsOperator: boolean;
+  /** People who can work this station at the same time (Eric, Dec 18: one at a mill or an inspection
+   *  station, two at a bench). A person beyond that number works the second shift on the same station,
+   *  adding hours after the day shift, not more hours inside it. A person beyond two full shifts
+   *  cannot be hired. Ignored by stations that need no operator. Optional until the data fills it;
+   *  without it every person works the day shift, as before. */
+  peoplePerShift?: number;
   /** Price to buy one more of this station during the game. */
   purchasePrice?: Usd;
   /** Fixed cost per turn whether or not it runs (lease, power, maintenance). */
@@ -184,13 +190,39 @@ export interface StationLoad {
 }
 
 /**
+ * Weekend days a station's crew comes in as overtime (Eric, Dec 18): 0 none, 1 Saturday, 2 Saturday and
+ * Sunday. Overtime is the weekday crew working their own shift hours on those days.
+ */
+export type OvertimeDays = 0 | 1 | 2;
+
+/**
+ * Who works a station, on which shift, and what they cost. One entry per station that needs an operator.
+ * The day shift is weekdays 08:00 to 16:00 and the second shift weekdays 16:00 to 24:00. The sim decides
+ * who is on which shift from peoplePerShift; screens read it here and never work it out themselves.
+ */
+export interface StationLabor {
+  station: StationId;
+  /** People on the day shift. */
+  dayShift: number;
+  /** People on the second shift, paid a premium over the day wage (Eric, Dec 18: 20%). */
+  secondShift: number;
+  /** Wages for this station's people each week, shift premium included, before overtime. */
+  wagesPerTurn: Usd;
+  /** What one weekend day of overtime costs for this station's whole crew, at the overtime rate. */
+  overtimePerDay: Usd;
+  /** The next person hired here: the shift they would work and their weekly wage. Absent when both
+   *  shifts are full and nobody more can be hired. */
+  nextHire?: { shift: 'day' | 'second'; wagePerTurn: Usd };
+}
+
+/**
  * The clock runs continuously (Eric, Dec 17: Mini Metro style). At the end of each week the sim stops
  * itself in 'week-review' so the player can quote and buy upgrades; 'running' resumes it.
  */
 export type ClockPhase = 'running' | 'week-review';
 
 /** Which moves are accepted in which phase. Moves outside their phase are rejected by the sim. */
-export const MOVES_ANY_TIME = ['release', 'set-sampling', 'reorder-queue'] as const;
+export const MOVES_ANY_TIME = ['release', 'set-sampling', 'reorder-queue', 'set-overtime'] as const;
 export const MOVES_IN_REVIEW = ['quote', 'buy-station', 'hire-operator', 'end-turn'] as const;
 
 /**
@@ -223,6 +255,11 @@ export interface ShopView {
   customers: CustomerRecord[];
   ledger: LedgerEntry[];
   receivables: Receivable[];
+  /** Weekend overtime switched on for each station; a station not listed has none.
+   *  Optional until the sim fills it. */
+  overtime?: Record<StationId, OvertimeDays>;
+  /** Who works each station on which shift and what they cost. Optional until the sim fills it. */
+  labor?: StationLabor[];
   /** Plain-language account of what happened last turn, with numbers. No advice. */
   lastTurnEvents: string[];
 }
@@ -231,7 +268,7 @@ export interface ShopView {
  * The sim's full state. Only src/sim/ reads the hidden fields. Same seed plus the same move log
  * reproduces it exactly.
  */
-export interface ShopState extends Omit<ShopView, 'offers' | 'loads' | 'bottleneck' | 'lastTurnEvents'> {
+export interface ShopState extends Omit<ShopView, 'offers' | 'loads' | 'bottleneck' | 'labor' | 'lastTurnEvents'> {
   offers: JobOffer[];
   /** Defective parts in each lot that no inspection has found yet. */
   hiddenDefects: Record<LotId, number>;
@@ -274,6 +311,9 @@ export type ShopMove =
   | { type: 'reorder-queue'; station: StationId; lots: LotId[] }
   | { type: 'buy-station'; station: Station }
   | { type: 'hire-operator'; station: StationId }
+  /** Switch a station's weekend overtime (Eric, Dec 18: on and off with the workload, in place of a
+   *  hire). Accepted while the clock runs. Overtime hours are paid at the overtime rate. */
+  | { type: 'set-overtime'; station: StationId; days: OvertimeDays }
   | { type: 'end-turn' };
 
 // ===== Phase 2: the network (design section 5) =====
