@@ -99,7 +99,7 @@ This repo is public, so standard runners cost no minutes. The budget still matte
 - **Eric's decisions stand.** If a build problem pushes against an item marked Eric in `docs/design.md` or `ROADMAP.md`, stop and ask him in the issue. Do not work around it.
 - **Lessons through consequence** (design section 2). No tutorial text that lectures. The UI may explain what happened and why after the fact, never what the player should think beforehand.
 - **Feel and realism are Eric's call.** Tests prove it runs and obeys the rules. Only Eric can say it teaches the right thing. When reporting, say what you verified and what only he can check.
-- **Desktop browser first.** A phone layout is not a goal until Eric says so (design section 8).
+- **Phone and desktop (Eric, Dec 17: "mucho important").** Every screen works on a phone (390 x 844 portrait and 844 x 390 landscape, touch only) and on a desktop browser (1440 x 900, mouse and keyboard). No feature is desktop only. Nothing depends on hover: every tooltip or definition opens on tap too. Tap targets at least 44 px.
 
 ## GitHub from agent sessions
 
