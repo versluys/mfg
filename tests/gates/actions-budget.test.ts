@@ -9,8 +9,8 @@ const workflows = readdirSync(DIR).filter(f => /\.ya?ml$/.test(f));
 const read = (f: string) => readFileSync(`${DIR}/${f}`, 'utf8').replace(/^\s*#.*$/gm, '');
 
 describe('actions budget gate', () => {
-  it('has only the three budgeted workflows', () => {
-    expect(workflows.sort()).toEqual(['ci.yml', 'deploy.yml', 'merge-gate.yml']);
+  it('has only the two budgeted workflows (deploys run on Cloudflare Workers Builds)', () => {
+    expect(workflows.sort()).toEqual(['ci.yml', 'merge-gate.yml']);
   });
 
   for (const f of workflows) {
@@ -34,6 +34,7 @@ describe('actions budget gate', () => {
     expect(y).toMatch(/^\s+paths:/m);
     expect(y).not.toMatch(/'docs\/\*\*'|'reports\/\*\*'|'\.claude\/\*\*'/);
     expect(y).toMatch(/pull_request\.draft/);
+    expect(y).not.toMatch(/npx wrangler/);
     expect((y.match(/^\s+runs-on:/gm) ?? []).length).toBe(1);
   });
 
@@ -44,10 +45,4 @@ describe('actions budget gate', () => {
     expect(y).toMatch(/github\.event\.label\.name == 'eric-approved'/);
   });
 
-  it('deploy.yml is path-filtered and coalesces', () => {
-    const y = read('deploy.yml');
-    expect(y).toMatch(/^\s+paths:/m);
-    expect(y).toMatch(/group: deploy-production/);
-    expect(y).not.toMatch(/npm test/);
-  });
 });

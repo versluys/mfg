@@ -1,7 +1,7 @@
 name: CI
 
 # Budget rules (CLAUDE.md, "Actions budget"): one job, no browsers, no batch runs, path-filtered,
-# skips drafts. tests/gates/actions-budget.test.ts checks these rules.
+# skips drafts. Deploys and PR previews are done by Cloudflare Workers Builds, not here. tests/gates/actions-budget.test.ts checks these rules.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -29,7 +29,7 @@ concurrency:
 
 jobs:
   checks:
-    name: typecheck, tests, build, ownership, preview
+    name: typecheck, tests, build, ownership
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -56,23 +56,3 @@ jobs:
         run: |
           export CHANGED_FILES="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate --jq '.[].filename')"
           node scripts/ci/ownership.mjs
-      - name: Upload preview version
-        if: github.event.pull_request.head.repo.full_name == github.repository
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
-            echo "Cloudflare secrets are not set on this repo yet, so there is no preview." > preview.md
-            scripts/ci/upsert-comment.sh "$PR" preview preview.md
-            exit 0
-          fi
-          npx wrangler versions upload --preview-alias pr-$PR --message "PR #$PR" 2>&1 | tee wrangler.log || true
-          URL=$(grep -oE "https://pr-$PR-[a-z0-9.-]+\.workers\.dev" wrangler.log | head -1 || true)
-          if [ -n "$URL" ]; then
-            echo "**Play this PR:** $URL" > preview.md
-          else
-            { echo "**Preview upload failed.** Wrangler said:"; echo; echo '```'; grep -E "ERROR|✘" wrangler.log | sed 's/\x1b\[[0-9;]*m//g' | head -5; echo '```'; } > preview.md
-          fi
-          scripts/ci/upsert-comment.sh "$PR" preview preview.md
-          [ -n "$URL" ]
