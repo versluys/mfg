@@ -215,6 +215,32 @@ export interface StationLabor {
   nextHire?: { shift: 'day' | 'second'; wagePerTurn: Usd };
 }
 
+export type PersonId = string;
+
+/**
+ * One person on the shop's payroll (Eric, Dec 18: a crew page with who works where, by name, and a way
+ * to let people go). Names are invented. The sim decides the shift: the longest-serving people at a
+ * station hold its day shift.
+ */
+export interface Person {
+  id: PersonId;
+  /** An invented name. */
+  name: string;
+  /** What they do, for example "Machinist". */
+  role: string;
+  station: StationId;
+  shift: 'day' | 'second';
+  /** Years in the trade. Shown to the player. No rule reads it yet: design truth 5 says quality moves
+   *  with the operator, and that belongs with yield (issue #5). */
+  yearsExperience: number;
+  /** What they are paid each week, any second shift premium included. */
+  wagePerTurn: Usd;
+  /** The week they joined; 0 for the people the shop started with. */
+  sinceTurn: Turn;
+  /** True for the owner, who is paid nothing and cannot be let go. */
+  owner?: boolean;
+}
+
 /**
  * The clock runs continuously (Eric, Dec 17: Mini Metro style). At the end of each week the sim stops
  * itself in 'week-review' so the player can quote and buy upgrades; 'running' resumes it.
@@ -223,7 +249,7 @@ export type ClockPhase = 'running' | 'week-review';
 
 /** Which moves are accepted in which phase. Moves outside their phase are rejected by the sim. */
 export const MOVES_ANY_TIME = ['release', 'set-sampling', 'reorder-queue', 'set-overtime'] as const;
-export const MOVES_IN_REVIEW = ['quote', 'buy-station', 'hire-operator', 'end-turn'] as const;
+export const MOVES_IN_REVIEW = ['quote', 'buy-station', 'hire-operator', 'let-go', 'end-turn'] as const;
 
 /**
  * What the player can see. Built by the sim from ShopState. It never contains hidden defects or a
@@ -260,6 +286,8 @@ export interface ShopView {
   overtime?: Record<StationId, OvertimeDays>;
   /** Who works each station on which shift and what they cost. Optional until the sim fills it. */
   labor?: StationLabor[];
+  /** Everyone on the payroll, by name, in the order they joined. Optional until the sim fills it. */
+  people?: Person[];
   /** Plain-language account of what happened last turn, with numbers. No advice. */
   lastTurnEvents: string[];
 }
@@ -268,7 +296,7 @@ export interface ShopView {
  * The sim's full state. Only src/sim/ reads the hidden fields. Same seed plus the same move log
  * reproduces it exactly.
  */
-export interface ShopState extends Omit<ShopView, 'offers' | 'loads' | 'bottleneck' | 'labor' | 'lastTurnEvents'> {
+export interface ShopState extends Omit<ShopView, 'offers' | 'loads' | 'bottleneck' | 'labor' | 'people' | 'lastTurnEvents'> {
   offers: JobOffer[];
   /** Defective parts in each lot that no inspection has found yet. */
   hiddenDefects: Record<LotId, number>;
@@ -311,6 +339,9 @@ export type ShopMove =
   | { type: 'reorder-queue'; station: StationId; lots: LotId[] }
   | { type: 'buy-station'; station: Station }
   | { type: 'hire-operator'; station: StationId }
+  /** Let a person go (Eric, Dec 18). Week review only. They leave at once and are not paid for the
+   *  week ahead. The owner cannot be let go. */
+  | { type: 'let-go'; person: PersonId }
   /** Switch a station's weekend overtime (Eric, Dec 18: on and off with the workload, in place of a
    *  hire). Accepted while the clock runs. Overtime hours are paid at the overtime rate. */
   | { type: 'set-overtime'; station: StationId; days: OvertimeDays }

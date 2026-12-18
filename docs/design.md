@@ -51,6 +51,15 @@ The player's shop as a flow of material through stations.
   - Overtime is Saturday, or Saturday and Sunday, the player's choice per station. Each person works their own shift hours on those days.
   - Overtime pay is 1.5 times the person's own rate, so a second-shift person's overtime hour costs 1.8 times the day wage.
   - Overtime costs pay and nothing else for now. No fatigue or defect effect is modeled.
+- **The crew, by name (Eric, Dec 18).** Every person on the payroll has an invented name, a role, a station, a shift, years of experience and a wage, and the player can let a person go. Issue #65.
+
+  The Lead's reading where Eric's words stop, each open to his correction:
+  - Letting someone go happens at the week review, like hiring. They leave at once and are not paid for the week ahead.
+  - It costs nothing: no severance and no notice period. A first week's wage paid at hiring is not refunded.
+  - The owner cannot be let go.
+  - The longest-serving people at a station hold its day shift. If a day-shift person leaves and someone is on the second shift there, the longest-serving second-shift person moves to days and loses the premium.
+  - Years of experience are shown and do nothing yet. Truth 5 says quality moves with the operator, so experience belongs with yield (issue #5).
+  - A new hire is the next name on the scenario's list for that role, with no draw, so the same game always hires the same people.
 
 ## 5. Network (Phase 2)
 
@@ -141,3 +150,4 @@ Process windows, multiplayer, physics-grade simulation, branded machines or real
 4. May a one-person station run a third shift, midnight to 08:00, and at what premium? With one, the furnace could be loaded around the clock.
 5. What does sustained overtime cost besides pay? With no other cost, overtime beats hiring in every case.
 6. The owner is paid nothing at inspection. Does the owner work overtime, and is it free?
+7. Should letting a person go cost anything (severance, notice), and should a person with more years work faster or scrap less?
