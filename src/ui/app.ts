@@ -1,16 +1,19 @@
-// The app shell: header with the clock and speed controls, the live floor, the dashboard and side
-// panels, the cash chart, and the week review. Drives the clock with requestAnimationFrame and
-// source.step(hours). On a phone the clock sits in a bottom bar, a dashboard strip stays under the
-// header, the station and jobs panels open as full-screen sheets, and the week review fills the
-// screen (layout.ts, styles.css).
+// The app shell: header with the clock and speed controls, the live floor seen from a fixed camera,
+// the load board, the dashboard and jobs panels, the cash chart, and the week review. Drives the
+// clock with requestAnimationFrame and source.step(hours). On a desktop a station's panel floats by
+// its machine and the load board sits beside the floor. On a phone the clock sits in a bottom bar, a
+// dashboard strip stays under the header, the load board sits under the floor, the station and jobs
+// panels open as full-screen sheets, and the week review fills the screen (layout.ts, styles.css).
 import type { ShopMove } from '../shared/game';
 import { cashTimeline } from './cash-timeline';
 import { dashboard, dashboardKey, dashStrip, ScrapWeek } from './dashboard';
 import { h, term } from './dom';
-import { FLOOR_W, Floor, type FloorMode } from './floor';
+import { StationHud } from './hud';
 import { isCompact, isPortrait, onLayoutChange, widthOf } from './layout';
+import { LoadBoard } from './loadboard';
 import { inspector, inspectorKey, jobsKey, jobsPanel } from './panels';
 import { review, type ReviewState } from './review';
+import { Scene, type SceneMode } from './scene';
 import type { GameSource } from './source';
 import { installTips } from './tips';
 
@@ -43,7 +46,19 @@ export function mount(root: HTMLElement, game: GameSource): void {
     if (overlay.childElementCount) renderReview();
   };
 
-  const floor = new Floor(id => { selected = id; refreshPanels(true); if (isCompact()) openSheet('station'); });
+  // Selecting a station: on a desktop its panel opens by the machine (the same station again, or the
+  // bare floor, puts it away); on a phone its sheet opens.
+  const select = (id: string | null) => {
+    selected = id !== null && id === selected && !isCompact() ? null : id;
+    refreshPanels(true);
+    if (isCompact() && selected) openSheet('station');
+    syncHud();
+  };
+  const floor = new Scene(select);
+  const loadBoard = new LoadBoard(id => select(id));
+  const hud = new StationHud(m => submit(m), () => select(null));
+  /** The station whose panel is on the floor now, if any. */
+  let hudShown: string | null = null;
   const clock = h('span', { class: 'clock num', 'aria-live': 'off' });
   const scrap = new ScrapWeek();
   const speedBtns = SPEEDS.map((sp, i) => h('button', {
@@ -65,6 +80,8 @@ export function mount(root: HTMLElement, game: GameSource): void {
   const overlay = h('div', { class: 'overlay' });
   // Moves the sim rejects show its own reason here for a few seconds.
   const floorWrap = h('div', { class: 'floorwrap' }, floor.el);
+  // On a phone the load board sits here, under the floor (beside it in landscape).
+  const loadSlot = h('div', { class: 'loadslot' });
   const floorHead = h('div', { class: 'floorhead' }, h('h2', {}, 'Floor'), floor.legend);
   const notice = h('span', { class: 'notice', role: 'status', 'aria-live': 'polite' });
   let noticeTimer = 0;
@@ -78,8 +95,8 @@ export function mount(root: HTMLElement, game: GameSource): void {
   const footer = h('footer', {},
     footText,
     h('span', {}, `build ${import.meta.env.VITE_SHA?.slice(0, 7) ?? 'local'}${import.meta.env.VITE_PR ? `, PR #${import.meta.env.VITE_PR}` : ''}`),
-    h('span', { class: 'keys' }, 'Keys: Space pause, 1 2 3 speed, Tab to a station and Enter to inspect. Dotted terms like ', term('LPBF'), ' explain on hover or tap.'),
-    h('span', { class: 'tapkeys' }, 'Tap a station to inspect it. Tap a dotted term, a queue line or a number to see what it means.'));
+    h('span', { class: 'keys' }, 'Keys: Space pause, 1 2 3 speed, Tab to a station and Enter to open its queue, Esc to close it. Dotted terms like ', term('LPBF'), ' explain on hover or tap.'),
+    h('span', { class: 'tapkeys' }, 'Each plate is one lot: on the dashed tape it is waiting, on the machine it is in work. A dark floor is off shift. Tap a station or its lane to open its queue. Tap a dotted term or the week strip to see what it means.'));
 
   root.replaceChildren(
     h('header', { class: 'top' },
@@ -92,7 +109,7 @@ export function mount(root: HTMLElement, game: GameSource): void {
     notice,
     strip,
     h('main', { class: 'layout' },
-      h('div', { class: 'left' }, floorHead, floorWrap, cashBox),
+      h('div', { class: 'left' }, floorHead, h('div', { class: 'floorrow' }, floorWrap, loadSlot), cashBox),
       aside),
     footer,
     overlay);
@@ -113,15 +130,33 @@ export function mount(root: HTMLElement, game: GameSource): void {
     jobsBtn.classList.toggle('on', which === 'jobs');
     sheetTitle.textContent = which === 'jobs' ? 'Cash, scrap and jobs' : 'Station';
     if (which) aside.scrollTop = 0;
+    // Closing a phone's station sheet lets go of the station, so the floor shows no selection.
+    if (which === null && isCompact()) selected = null;
   }
 
-  let mode: FloorMode = { vertical: false, width: FLOOR_W };
+  /** Keep the floating station panel in step with the selection and the game. Desktop only. */
+  function syncHud(): void {
+    const v = game.view();
+    if (selected && !isCompact() && v.stations.some(st => st.id === selected)) {
+      const resized = hud.update(v, selected);
+      if (hudShown !== selected) { floor.setHud(hud.el, selected); hudShown = selected; }
+      else if (resized) floor.positionHud();
+    } else if (hudShown !== null) { floor.setHud(null, null); hudShown = null; }
+  }
+
+  let mode: SceneMode = { width: 980, height: 490, compact: false };
   function measure(): void {
-    const w = widthOf(floorWrap, isCompact() ? 820 : FLOOR_W);
-    mode = isCompact()
-      ? { vertical: isPortrait(), width: isPortrait() ? Math.max(340, w) : Math.max(600, w), compact: true }
-      : { vertical: false, width: Math.max(760, w) };
-    if (!isCompact() && sheet) openSheet(null);
+    const compact = isCompact();
+    // The load board lives beside the floor on a desktop and under it on a phone.
+    const home = compact ? loadSlot : aside;
+    if (loadBoard.el.parentElement !== home) { if (compact) loadSlot.append(loadBoard.el); else aside.insertBefore(loadBoard.el, dashBox); }
+    // Height the floor may take: on a desktop what is left above the cash chart; on a phone a band
+    // in portrait and most of the screen in landscape.
+    const height = compact
+      ? (isPortrait() ? 270 : Math.max(200, window.innerHeight - 120))
+      : Math.max(380, Math.min(640, window.innerHeight - 410));
+    mode = { width: Math.max(280, widthOf(floorWrap, compact ? 366 : 980)), height, compact };
+    if (!compact && sheet) openSheet(null);
   }
   measure();
   const relayout = () => {
@@ -183,6 +218,7 @@ export function mount(root: HTMLElement, game: GameSource): void {
     const t = e.target as HTMLElement;
     if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA') return;
     if (e.key === 'Escape' && sheet) { openSheet(null); return; }
+    if (e.key === 'Escape' && selected && !overlay.classList.contains('open')) { select(null); return; }
     const reviewing = overlay.classList.contains('open');
     if (reviewing) {
       const tab = ({ s: 'summary', q: 'quote', u: 'upgrades' } as const)[e.key.toLowerCase() as 's' | 'q' | 'u'];
@@ -212,9 +248,11 @@ export function mount(root: HTMLElement, game: GameSource): void {
     wasReview = reviewing;
     reviewBtn.classList.toggle('on', reviewing && reviewHidden);
 
-    clock.textContent = clockLabel(v.tick, mode.compact === true);
+    clock.textContent = clockLabel(v.tick, mode.compact);
     clock.classList.toggle('paused', speed === 0 || reviewing);
-    floor.update(v, selected ?? v.bottleneck, now, mode);
+    floor.update(v, selected, now, mode);
+    loadBoard.update(v, selected);
+    syncHud();
     refreshPanels();
     footText.textContent = `Seed ${v.seed}, turn ${v.turn}, tick ${v.tick} h`;
     requestAnimationFrame(frame);

@@ -1,4 +1,5 @@
-/* First Article screens: Mini Metro on a blueprint (issue #44).
+/* First Article screens: Mini Metro on a blueprint (issue #44), with the shop floor seen from a
+   fixed camera (issue #47).
    Pale ground with a faint engineering grid, thin square line work, one bold color per part family,
    one red for trouble, and a technical face with tabular figures for every number.
    Reference sizes 1440 x 900 desktop, 390 x 844 and 844 x 390 phone. Desktop rules come first; the
@@ -59,7 +60,7 @@ button:focus-visible, [tabindex]:focus-visible, input:focus-visible { outline: 2
 .speed:first-child { border-left: 0; }
 .speed.on { background: var(--ink); color: #fff; }
 
-/* Desktop: floor and cash on the left, dashboard and panels on the right. */
+/* Desktop: floor and cash on the left; load board, dashboard and jobs on the right. */
 .layout { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 20px; padding: 12px 20px 0; height: calc(100vh - 52px - 30px); min-height: 780px; }
 .left { min-width: 0; display: flex; flex-direction: column; }
 .right { min-width: 0; overflow-y: auto; padding: 2px 2px 12px; }
@@ -68,12 +69,12 @@ button:focus-visible, [tabindex]:focus-visible, input:focus-visible { outline: 2
 .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font: 12px var(--tech); color: var(--ink-2); }
 .lg { display: inline-flex; align-items: center; gap: 6px; }
 .lgline { display: inline-block; width: 20px; height: 4px; border-radius: 2px; }
-.lgdot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--ink-2); }
-.lgdim { display: inline-block; position: relative; width: 18px; height: 0; border-top: 1.5px solid var(--ink); }
-.lgdim::before, .lgdim::after { content: ""; position: absolute; top: -5px; width: 1.5px; height: 8px; background: var(--ink); transform: rotate(45deg); }
-.lgdim::before { left: 0; } .lgdim::after { right: 0; }
-.floorwrap { min-width: 0; }
-.floorwrap svg { display: block; max-width: 100%; height: auto; }
+.lgplate { display: inline-block; width: 13px; height: 8px; background: var(--ink-2); border: 1px solid var(--ink); transform: skewX(-24deg); }
+.lgnight { display: inline-block; width: 12px; height: 10px; background: #1a2c3f; border: 1px solid var(--ink); }
+.floorrow { min-width: 0; }
+.floorwrap { min-width: 0; display: flex; justify-content: center; }
+/* The station inspector is a phone sheet; on a desktop the station panel on the floor takes its place. */
+.sheet-station { display: none; }
 .cashstrip { margin-top: 4px; }
 .cashstrip h2 { margin: 4px 0 4px; }
 .strip, .sheethead { display: none; }
@@ -85,37 +86,116 @@ footer .tapkeys { display: none; }
 .notice.on { display: block; position: fixed; top: 60px; left: 50%; transform: translateX(-50%); z-index: 20; max-width: 640px; background: var(--ink); color: #fff; border-left: 4px solid var(--red); padding: 8px 14px; box-shadow: 0 6px 20px rgba(21, 41, 61, .25); }
 .emptybook { background: var(--sheet); border: 1px solid var(--ink); border-left-width: 4px; padding: 6px 10px; }
 
-/* Floor: transit lines on the blueprint grid. */
-.floor text { font-family: var(--tech); font-size: 11px; fill: var(--ink); }
-/* Numbers and dots drawn over a station must not swallow the click or tap meant for the station. */
-.floor text, .floor circle, .floor .lines { pointer-events: none; }
-.floor .label { font-size: 12.5px; font-weight: 600; }
-.floor .small { font-size: 11px; fill: var(--muted); }
-.floor .small.over { fill: var(--red); font-weight: 600; }
-.floor .tiny { font-size: 9.5px; fill: var(--muted); }
-.floor .num { font-size: 12.5px; font-weight: 600; fill: var(--ink); }
-.floor .num.over { fill: var(--red); }
-.floor .num, .floor .small, .floor .tiny { paint-order: stroke; stroke: var(--paper); stroke-width: 3px; stroke-linejoin: round; }
-.fline { fill: none; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
-.node { fill: var(--sheet); stroke: var(--ink); stroke-width: 2.5; }
-.node.ship { stroke-width: 3.5; }
+/* Floor (issue #47): the shop from a fixed camera. Blueprint line work on light faces by day. Off
+   shift the floor is dark and only a station that is working keeps its light faces. */
+.scene { position: relative; flex: none; --floor: var(--sheet); --fgrid: var(--grid-major); --wall-a: #eaf0f5; --wall-b: #dde6ee; --edge: var(--ink); }
+.scene.night { --floor: #1a2c3f; --fgrid: #25394d; --wall-a: #203347; --wall-b: #1c2e41; --edge: #8298ad; }
+.scsvg { display: block; }
+.sc-floor { fill: var(--floor); }
+.sc-edge { fill: none; stroke: var(--edge); stroke-width: 1.5; stroke-linejoin: round; }
+.sc-grid { fill: none; stroke: var(--fgrid); stroke-width: 1; }
+.sc-wall { stroke: var(--edge); stroke-width: 1.25; stroke-linejoin: round; }
+.sc-wall.back { fill: var(--wall-a); }
+.sc-wall.left { fill: var(--wall-b); }
+.sc-door { fill: var(--ink); stroke: var(--edge); stroke-width: 1.25; stroke-linejoin: round; }
+.sc-arrow { fill: var(--edge); }
+.sc-pad { fill: none; stroke: var(--edge); stroke-width: 1.25; stroke-dasharray: 5 4; }
+.sc-dock { fill: none; stroke: var(--edge); stroke-width: 2.5; stroke-linejoin: round; }
+.sc-tape { fill: none; stroke-linejoin: round; }
+.sc-tape.bn { stroke: var(--red); stroke-width: 3; }
+.sc-tape.sel { stroke: var(--edge); stroke-width: 1.5; stroke-dasharray: 2 3; }
+.sc-pool { fill: #ffe9a8; opacity: .13; }
+.sc-shadow { fill: #0b1826; opacity: .22; }
+.sc-leader { stroke: var(--edge); stroke-width: 1.25; stroke-dasharray: 2 3; pointer-events: none; }
+.mach polygon { stroke: var(--ink); stroke-width: 1.25; stroke-linejoin: round; }
+.mt { fill: var(--sheet); }
+.mf { fill: #dfe8f0; }
+.ms { fill: #c9d6e2; }
+.minset { fill: #eef3f7; }
+.mdoor { fill: #c9d6e2; }
+.mwin { fill: #9fb3c6; }
+.mach.work .mwin { fill: #ffe9a8; }
+.scene.night .mach:not(.lit) polygon { stroke: #8298ad; }
+.scene.night .mach:not(.lit) .mt { fill: #2b4057; }
+.scene.night .mach:not(.lit) .mf { fill: #23374b; }
+.scene.night .mach:not(.lit) .ms { fill: #1c2e41; }
+.scene.night .mach:not(.lit) .minset, .scene.night .mach:not(.lit) .mdoor, .scene.night .mach:not(.lit) .mwin { fill: #23374b; }
+.plate polygon { stroke: var(--ink); stroke-width: .8; stroke-linejoin: round; }
+.plate.inwork .ptop { stroke-width: 2.2; }
+.scene.night .plate:not(.lit) { opacity: .5; }
+.pnum { font-family: var(--tech); font-weight: 700; pointer-events: none; }
+/* Plates and machines must not swallow the click or tap meant for the station target above them. */
+.scsvg .plate, .scsvg .mach { pointer-events: none; }
 .station { cursor: pointer; outline: none; }
-.box { fill: var(--sheet); stroke: var(--ink); stroke-width: 1.25; }
-.station:hover .box, .station:focus-visible .box { stroke-width: 2.25; }
-.box.selected { fill: var(--sel); stroke-width: 2; }
-.box.bottleneck { stroke: var(--red); stroke-width: 2.25; }
-.dimtrack { stroke: var(--rule); stroke-width: 1; stroke-dasharray: 1 3; }
-.dimtick { stroke: var(--ink-2); stroke-width: 1.25; }
-.dim { stroke: var(--ink); stroke-width: 1.6; }
-.dim.over { stroke: var(--red); }
-.dim.back { stroke: var(--ink-2); stroke-dasharray: 3 2.5; }
-.arrow.over { fill: var(--red); }
-.utiltrack { stroke: var(--hair); stroke-width: 3; }
-.util { stroke: var(--ink-2); stroke-width: 3; }
-.bnmark { fill: var(--red); }
-.floor .bntext { fill: var(--red); font-weight: 700; font-size: 12px; }
-.mover { stroke: var(--sheet); stroke-width: 2; }
-.floor .movertext { fill: #fff; font-size: 9px; font-weight: 700; }
+.hit { fill: transparent; stroke: none; }
+.station:focus-visible .hit { stroke: var(--edge); stroke-width: 2; stroke-dasharray: 5 3; }
+
+/* Tags over the machines: name, weeks of work ahead, what the station is doing this hour. */
+.sctags, .schud { position: absolute; inset: 0; pointer-events: none; }
+.sctag { position: absolute; transform: translate(-50%, -100%); display: flex; flex-direction: column; background: var(--sheet); border: 1px solid var(--ink); padding: 2px 7px 3px; white-space: nowrap; font: 12px/1.25 var(--tech); color: var(--ink); }
+.sctag.bn { border: 1.5px solid var(--red); }
+.sctag.hid { display: none; }
+.sctag .tl { display: flex; align-items: center; gap: 6px; }
+.sctag b { font-size: 13px; }
+.sctag .num { font-weight: 600; }
+.sctag .ts { color: var(--muted); font-size: 11px; }
+.sctag .pill { pointer-events: auto; font-size: 10.5px; padding: 0 5px; }
+.lamp { display: inline-block; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--ink); background: var(--sheet); }
+.lamp.on { background: var(--ink); }
+.scword { position: absolute; font: 600 11.5px var(--tech); color: var(--ink-2); white-space: nowrap; }
+.scword.strong { font-size: 12.5px; color: var(--ink); }
+.scene.night .scword { color: #d3dee8; }
+.scene.compact .sctag { padding: 0 5px; }
+.scene.compact .sctag b { font-size: 11.5px; line-height: 17px; }
+.scene.compact .sctag.bn b { color: var(--red); }
+
+/* Station panel: floats by its machine on a desktop. */
+.hud { position: absolute; z-index: 3; width: 300px; pointer-events: auto; background: var(--sheet); border: 1.5px solid var(--ink); padding: 8px 12px 6px; box-shadow: 0 8px 24px rgba(21, 41, 61, .2); }
+.hud.isbn { border-color: var(--red); }
+.hudhead { display: flex; align-items: center; gap: 8px; }
+.hudname { font: 700 15px var(--tech); white-space: nowrap; }
+.hudsub { margin: 1px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hudclose { margin-left: auto; }
+.hudlane { margin: 6px 0 5px; }
+.hudsay { margin: 0 0 5px; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Two and a half rows of the queue show at once; the rest scroll, so the panel stays small enough to sit above a machine. */
+.hudqueue { max-height: 96px; overflow-y: auto; }
+.hudqueue p { margin: 4px 0; }
+.hudrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px; align-items: center; border-top: 1px solid var(--hair); padding: 3px 0; min-height: 37px; }
+.hudwhat { min-width: 0; display: flex; flex-direction: column; }
+.hudstep { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hud .slider { margin: 6px 0 2px; }
+
+/* Lanes: work ahead of a station on one scale. Used by the load board and the station panel. */
+.lane { position: relative; display: block; height: 14px; min-width: 0; background: var(--hair); }
+.lb { position: absolute; top: 0; bottom: 0; border-right: 1px solid var(--sheet); }
+.lhatch { position: absolute; top: 0; bottom: 0; border: 1px solid var(--ink-2); border-left: 0; background: repeating-linear-gradient(135deg, var(--ink-2) 0 1.5px, transparent 1.5px 5px); }
+.lhatch.nocrew { border: 1px solid var(--red); background: repeating-linear-gradient(135deg, var(--red) 0 1.5px, transparent 1.5px 5px); }
+.ltick { position: absolute; top: -3px; bottom: -3px; width: 1.5px; margin-left: -.75px; background: var(--ink); }
+.ltick.t2 { opacity: .4; }
+.lmore { position: absolute; right: -9px; top: 50%; transform: translateY(-50%); border: 5px solid transparent; border-left-color: var(--red); }
+.lscale { position: relative; height: 15px; font-size: 10.5px; color: var(--muted); }
+.lscale span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.lscale span:first-child { transform: none; }
+
+/* Load board: the week strip and one lane per station. */
+.week { margin: 2px 0 8px; }
+.wkcells { position: relative; display: grid; grid-template-columns: repeat(7, 1fr); height: 16px; border: 1px solid var(--ink); background: var(--ink); }
+.wkd { position: relative; border-right: 1px solid #5f7386; }
+.wkd:nth-child(7) { border-right: 0; }
+.wks { position: absolute; top: 0; bottom: 0; background: var(--sheet); }
+.wknow { position: absolute; top: -4px; bottom: -4px; width: 5px; margin-left: -2.5px; background: var(--sheet); border: 1.5px solid var(--ink); }
+.wkdays { display: grid; grid-template-columns: repeat(7, 1fr); margin-top: 2px; font-size: 10.5px; color: var(--muted); text-align: center; }
+/* Pinned while the column scrolls; the paper band keeps the panel that slides under it apart. */
+.loadboard { position: sticky; top: 0; z-index: 2; box-shadow: 0 10px 0 var(--paper); }
+.lhead, .lrow { display: grid; grid-template-columns: 78px minmax(0, 1fr) 58px; align-items: center; column-gap: 10px; padding: 0 6px; }
+.lrows { display: flex; flex-direction: column; gap: 1px; }
+.lrow { width: 100%; min-height: 27px; border: 1px solid transparent; background: none; text-align: left; font: 13px var(--tech); }
+.lrow:hover { border-color: var(--rule); }
+.lrow.sel { border-color: var(--ink); background: var(--sel); }
+.lrow b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lrow.bn b { color: var(--red); }
+.lfig { text-align: right; font-weight: 600; white-space: nowrap; }
 
 /* Panels: thin square frames, no shadows. */
 .panel { background: var(--sheet); border: 1px solid var(--rule); padding: 8px 14px 12px; margin-bottom: 14px; }
@@ -243,14 +323,14 @@ footer .tapkeys { display: none; }
 
 /* Touch screens of any size: tap targets at least 44 px. */
 @media (pointer: coarse) {
-  .speed, .tab, .primary, .close, .barbtn, .offer, .strip { min-height: 44px; }
+  .speed, .tab, .primary, .close, .barbtn, .offer, .strip, .lrow { min-height: 44px; }
   .mini { min-width: 44px; min-height: 44px; font-size: 14px; }
   .speed { min-width: 44px; }
   .lotsize { min-height: 44px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .floor .mover { display: none; }
+  .scene .mover { display: none; }
 }
 
 /* Phone (portrait 390 x 844, landscape 844 x 390) and any window narrower than 1024 px. */
@@ -258,7 +338,7 @@ footer .tapkeys { display: none; }
   :root { font-size: 14px; }
   /* 16 px inputs stop iOS from zooming on focus; pinch zoom stays allowed (index.html). */
   input, select, textarea { font-size: 16px; }
-  .speed, .tab, .primary, .close, .barbtn, .offer, .strip { min-height: 44px; }
+  .speed, .tab, .primary, .close, .barbtn, .offer, .strip, .lrow { min-height: 44px; }
   .mini { min-width: 44px; min-height: 44px; font-size: 14px; }
   .lotsize { width: 64px; min-height: 44px; font-size: 16px; }
 
@@ -286,7 +366,10 @@ footer .tapkeys { display: none; }
   .layout { display: block; height: auto; min-height: 0; padding: 8px 12px 0; }
   .floorhead { gap: 4px 14px; }
   .legend { font-size: 12.5px; }
-  .floorwrap svg { width: 100%; }
+  /* The key keeps the family colors; what a plate's place means is in the footer, and the two words
+     at the ends of the route would not fit beside so small a floor. */
+  .legend .more, .scene.compact .scword { display: none; }
+  .loadslot .loadboard { position: static; box-shadow: none; margin: 8px 0 10px; }
   footer { height: auto; flex-wrap: wrap; padding: 8px 14px; padding-bottom: calc(70px + env(safe-area-inset-bottom)); gap: 4px 12px; }
   footer .keys { display: none; }
   footer .tapkeys { display: block; width: 100%; font-family: var(--ui); }
@@ -295,6 +378,7 @@ footer .tapkeys { display: none; }
   .right { display: none; }
   .right.sheet-open { display: block; position: fixed; inset: 0; z-index: 25; background: var(--paper); overflow-y: auto; padding: 0 12px 24px; -webkit-overflow-scrolling: touch; }
   .right[data-sheet="station"] .sheet-jobs, .right[data-sheet="jobs"] .sheet-station { display: none; }
+  .right[data-sheet="station"] .sheet-station { display: block; }
   .sheethead { display: flex; align-items: center; justify-content: space-between; position: sticky; top: 0; z-index: 1; background: var(--paper); padding: 8px 2px; padding-top: max(8px, env(safe-area-inset-top)); font: 700 17px var(--tech); border-bottom: 1px solid var(--ink); margin-bottom: 10px; }
   .close { border: 1px solid var(--ink); background: var(--sheet); padding: 0 16px; font: 700 14px var(--tech); }
   .panel { padding: 6px 12px 12px; }
@@ -345,4 +429,7 @@ footer .tapkeys { display: none; }
   .top { height: 0; padding: 0; border: 0; }
   .brand { display: none; }
   .strip { padding: 4px 14px; }
+  /* The floor on the left, the load board beside it. */
+  .floorrow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(250px, 300px); gap: 12px; align-items: start; }
+  .loadslot .loadboard { margin-top: 0; }
 }
