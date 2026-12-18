@@ -1,11 +1,11 @@
 // Cash and customers: shipping, net-30 receipts, wages, scripted offers, quoting and the delivery
 // record (design 4, truth 7; issue #6). Owned by the Sim agent. Rules are in docs/sim-spec.md 8 and 8a.
-import { TICKS_PER_WEEK, type CustomerId, type Day, type FamilyId, type Job, type JobId, type JobOffer, type OvertimeDays, type Station, type StationLabor, type Tick, type Usd } from '../shared/game';
-import type { CustomerProfile } from '../data/types';
+import { TICKS_PER_WEEK, type CustomerId, type Day, type FamilyId, type Job, type JobId, type JobOffer, type OvertimeDays, type Person, type PersonId, type Station, type StationLabor, type Tick, type Usd } from '../shared/game';
+import type { CrewMember, CustomerProfile, HireOption } from '../data/types';
 import { isCrewed, maxCrew, personHours, shiftCrew, SHIFT_DAYS } from './calendar';
 import { familyOfLot, round } from './flow';
 import { nextRandom } from './rng';
-import { MoveError, type SimState } from './types';
+import { MoveError, type PayrollEntry, type SimState } from './types';
 
 /** Deliveries a customer's record looks back over (design 7: delivery score window, last 10 jobs). */
 export const SCORE_WINDOW = 10;
@@ -30,14 +30,133 @@ function draw(s: SimState): number {
 
 // ---------- Wages ----------
 
-/** The weekly wage of the next person hired for a station: the scenario's hire option for its process. */
-export function hireWage(s: SimState, st: Station): Usd {
+/**
+ * The scenario's hire option for a station: its own, or the one for a station of the same process (a
+ * second mill hires machinists like the first). Undefined in a shop with no scenario data.
+ */
+function findOption(s: SimState, st: Station): HireOption | undefined {
   const options = s.office.rules.hireOptions;
-  if (options.length === 0) return 0;
   const processOf = (id: string): string | undefined => s.stations.find(x => x.id === id)?.process;
-  const opt = options.find(o => o.station === st.id) ?? options.find(o => processOf(o.station) === st.process);
+  return options.find(o => o.station === st.id) ?? options.find(o => processOf(o.station) === st.process);
+}
+function hireOption(s: SimState, st: Station): HireOption | undefined {
+  if (s.office.rules.hireOptions.length === 0) return undefined;
+  const opt = findOption(s, st);
   if (!opt) throw new MoveError(`This scenario has nobody to hire for ${st.name}.`);
-  return opt.wagePerTurn;
+  return opt;
+}
+
+/** What the scenario calls the people who work a station ("Machinist"), if it says. */
+export const roleAt = (s: SimState, st: Station): string | undefined => findOption(s, st)?.role;
+
+/** The weekly day-shift wage of the next person hired for a station. */
+export function hireWage(s: SimState, st: Station): Usd {
+  return hireOption(s, st)?.wagePerTurn ?? 0;
+}
+
+// ---------- People (Eric, Dec 18; design 4; issue #65) ----------
+
+/** The people at a station, longest-serving first. */
+const peopleAt = (s: SimState, st: Station): PayrollEntry[] => s.office.payroll[st.id] ?? [];
+
+/**
+ * The shift of the person in place `index` at a station. Seniority decides: the longest-serving
+ * people hold the day shift, up to the station's room, and the next hold the second.
+ */
+export function shiftAt(st: Station, index: number): 'day' | 'second' {
+  return st.peoplePerShift === undefined || index < st.peoplePerShift ? 'day' : 'second';
+}
+
+/** What the person in place `index` is paid a week: their base wage, plus the premium on the second shift. */
+export function wageAt(s: SimState, st: Station, index: number): Usd {
+  const p = peopleAt(s, st)[index];
+  return p ? shiftWage(s, p.baseWage, shiftAt(st, index)) : 0;
+}
+
+/** What a station's whole crew is paid a week. */
+const crewWages = (s: SimState, st: Station): Usd => peopleAt(s, st).reduce((n, _p, i) => n + wageAt(s, st, i), 0);
+
+/**
+ * Put a person on a station's payroll, behind everyone already there. `named` is who they are from the
+ * scenario's lists; without it they get a plain name and no years: the role and a number ("Machinist
+ * 9"), or the station's name and a number ("Bench 1") where the scenario names no role.
+ * `joinedTurn` is the week they joined: 0 for the starting crew, who are owed the first week's wage at
+ * its end; the current week for a hire, whose first week is paid on hiring.
+ */
+export function addPerson(s: SimState, st: Station, baseWage: Usd, named: CrewMember | undefined, joinedTurn: number): PayrollEntry {
+  const o = s.office;
+  const joined = (o.joined[st.id] = (o.joined[st.id] ?? 0) + 1);
+  const role = roleAt(s, st);
+  const person: PayrollEntry = {
+    id: `P${++o.nextPerson}`,
+    name: named?.name ?? `${role ?? st.name} ${joined}`,
+    role: named?.role ?? role ?? 'Operator',
+    yearsExperience: named?.yearsExperience ?? 0,
+    baseWage,
+    sinceTurn: joinedTurn,
+    paidThrough: joinedTurn,
+  };
+  if (named?.owner) person.owner = true;
+  (o.payroll[st.id] ??= []).push(person);
+  return person;
+}
+
+/** Everyone on the payroll, in the order they joined, for the player's view. */
+export function people(s: SimState): Person[] {
+  const out: (Person & { n: number })[] = [];
+  for (const st of s.stations) {
+    peopleAt(s, st).forEach((p, i) => {
+      const person: Person & { n: number } = {
+        n: Number(p.id.slice(1)),
+        id: p.id,
+        name: p.name,
+        role: p.role,
+        station: st.id,
+        shift: shiftAt(st, i),
+        yearsExperience: p.yearsExperience,
+        wagePerTurn: wageAt(s, st, i),
+        sinceTurn: p.sinceTurn,
+      };
+      if (p.owner) person.owner = true;
+      out.push(person);
+    });
+  }
+  return out.sort((a, b) => a.n - b.n).map(({ n: _n, ...person }) => person);
+}
+
+/**
+ * Let a person go (week review only; the engine checks the phase). They leave at once: nothing already
+ * paid comes back, and they are not paid for the week ahead. Everyone behind them at the station moves
+ * up one place, so the longest-serving person on the second shift takes an open day-shift place and
+ * loses the premium from the next payday. A lot they had in work stays at the station. When the last
+ * person leaves a station its overtime switches off. The owner cannot be let go.
+ */
+export function letGo(s: SimState, id: PersonId): void {
+  for (const st of s.stations) {
+    const list = peopleAt(s, st);
+    const at = list.findIndex(p => p.id === id);
+    if (at < 0) continue;
+    const person = list[at]!;
+    if (person.owner) throw new MoveError('The owner cannot be let go.');
+    const before = list.map((_p, i) => shiftAt(st, i));
+    list.splice(at, 1);
+    s.crew[st.id] = list.length;
+    const split = shiftCrew(st, list.length);
+    let text = `Let ${person.name} go from ${st.name}: crew of ${list.length}, ${(split.day + split.second) * st.hoursPerTurn} h a week.`;
+    list.forEach((p, i) => {
+      // Places from the one that opened onward held the next person along before.
+      if (i >= at && before[i + 1] === 'second' && shiftAt(st, i) === 'day') {
+        text += ` ${p.name} moves to the day shift` + (p.baseWage > 0 ? ` at ${money(wageAt(s, st, i))} a week.` : '.');
+      }
+    });
+    if (list.length === 0 && (s.overtime[st.id] ?? 0) > 0) {
+      delete s.overtime[st.id];
+      text += ` Overtime at ${st.name} is off: nobody works there.`;
+    }
+    s.flow.events.push(text);
+    return;
+  }
+  throw new MoveError(`Nobody on the payroll has the id ${id}.`);
 }
 
 /** The shift the next person hired for a station would work, or null when both shifts are full. */
@@ -54,31 +173,44 @@ export function shiftWage(s: SimState, dayWage: Usd, shift: 'day' | 'second'): U
 
 /**
  * Put one more person on a station's payroll, on the shift that has room (call before the crew count
- * goes up). Their first week is paid now (ledger kind 'hire'), so hiring costs cash at once; from the
- * next week on they are paid with everyone else at the week's end.
+ * goes up). They are the next unused name on the scenario's list for that role, so the same game
+ * always hires the same people. Their first week is paid now (ledger kind 'hire'), so hiring costs
+ * cash at once; from the next week on they are paid with everyone else at the week's end.
  */
-export function addHire(s: SimState, st: Station): Usd {
+export function addHire(s: SimState, st: Station): { person: PayrollEntry; wage: Usd } {
   const shift = nextShift(s, st);
   if (shift === null) {
     const room = st.peoplePerShift ?? 0;
     throw new MoveError(`${st.name} has ${room} ${room === 1 ? 'person' : 'people'} on each of its two shifts. There is no room for another.`);
   }
-  const wage = shiftWage(s, hireWage(s, st), shift);
-  (s.office.payroll[st.id] ??= []).push({ wage, paidThrough: s.turn });
+  const opt = hireOption(s, st);
+  const o = s.office;
+  let named: CrewMember | undefined;
+  if (opt) {
+    const used = o.poolUsed[opt.station] ?? 0;
+    named = o.rules.hirePool?.[opt.station]?.[used];
+    if (named) o.poolUsed[opt.station] = used + 1;
+  }
+  const person = addPerson(s, st, opt?.wagePerTurn ?? 0, named, s.turn);
+  const wage = shiftWage(s, person.baseWage, shift);
   if (wage > 0) {
     s.cash -= wage;
-    s.ledger.push({ turn: s.turn, kind: 'hire', amount: -wage, note: `First week's wage, ${st.name}` });
+    s.ledger.push({ turn: s.turn, kind: 'hire', amount: -wage, note: `First week's wage, ${person.name}, ${st.name}` });
   }
-  return wage;
+  return { person, wage };
 }
 
 /** Pay everyone for the week that just ended, one ledger entry per station. Returns the total. */
 export function payWages(s: SimState, week: number): Usd {
   let total = 0;
   for (const st of s.stations) {
-    const due = (s.office.payroll[st.id] ?? []).filter(p => p.paidThrough < week);
-    const sum = due.reduce((n, p) => n + p.wage, 0);
-    for (const p of due) p.paidThrough = week;
+    // Each person is paid for the shift they hold at the week's end (issue #65).
+    let sum = 0;
+    peopleAt(s, st).forEach((p, i) => {
+      if (p.paidThrough >= week) return;
+      sum += wageAt(s, st, i);
+      p.paidThrough = week;
+    });
     if (sum <= 0) continue;
     s.cash -= sum;
     s.ledger.push({ turn: week, kind: 'labor', amount: -sum, note: `Wages, ${st.name}` });
@@ -107,9 +239,7 @@ export function setOvertime(s: SimState, st: Station, days: OvertimeDays): void 
 
 /** What one weekend day of overtime costs for a station's whole crew: a day's pay each, at the overtime rate. */
 export function overtimePerDay(s: SimState, st: Station): Usd {
-  const split = shiftCrew(st, s.crew[st.id] ?? 0);
-  const working = (s.office.payroll[st.id] ?? []).slice(0, split.day + split.second);
-  return round(working.reduce((n, p) => n + p.wage, 0) / SHIFT_DAYS * s.office.rules.overtimeRate);
+  return round(crewWages(s, st) / SHIFT_DAYS * s.office.rules.overtimeRate);
 }
 
 /**
@@ -126,11 +256,10 @@ export function accrueOvertime(s: SimState, st: Station, tick: Tick): void {
   const each = personHours(st, days, tick);
   if (each.day <= 0 && each.second <= 0) return;
   const split = shiftCrew(st, s.crew[st.id] ?? 0);
-  const people = s.office.payroll[st.id] ?? [];
   let due = 0;
-  people.forEach((p, i) => {
+  peopleAt(s, st).forEach((_p, i) => {
     const hours = i < split.day ? each.day : i < split.day + split.second ? each.second : 0;
-    due += hours * (p.wage / st.hoursPerTurn) * s.office.rules.overtimeRate;
+    due += hours * (wageAt(s, st, i) / st.hoursPerTurn) * s.office.rules.overtimeRate;
   });
   if (due > 0) s.office.overtimeDue[st.id] = (s.office.overtimeDue[st.id] ?? 0) + due;
 }
@@ -157,7 +286,7 @@ export function stationLabor(s: SimState): StationLabor[] {
       station: st.id,
       dayShift: split.day,
       secondShift: split.second,
-      wagesPerTurn: round((s.office.payroll[st.id] ?? []).reduce((n, p) => n + p.wage, 0)),
+      wagesPerTurn: round(crewWages(s, st)),
       overtimePerDay: overtimePerDay(s, st),
     };
     const shift = nextShift(s, st);
