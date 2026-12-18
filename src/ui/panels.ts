@@ -36,15 +36,18 @@ export function inspector(view: ShopView, id: string | null, submit: Submit): HT
   const rate = rateOf(view, st);
   const crew = view.crew[st.id] ?? 0;
 
+  // The sim takes a new order for the lots that are waiting only; a lot in work stays where it is.
+  const waiting = lots.filter(l => !l.inWork).map(l => l.id);
   const move = (from: number, to: number) => {
-    const ids = lots.map(l => l.id);
+    const ids = [...waiting];
     const [x] = ids.splice(from, 1);
     if (x === undefined) return;
     ids.splice(to, 0, x);
     submit({ type: 'reorder-queue', station: st.id, lots: ids });
   };
 
-  const rows = lots.map((lot, i) => {
+  const rows = lots.map(lot => {
+    const i = waiting.indexOf(lot.id);
     const job = view.jobs.find(j => j.id === lot.job);
     const fam = view.families.find(f => f.id === job?.family);
     const step = fam?.route[lot.step];
@@ -54,9 +57,11 @@ export function inspector(view: ShopView, id: string | null, submit: Submit): HT
       h('td', {}, `${lot.quantity} ${partsNoun(fam, lot.quantity)}`),
       h('td', { class: 'num' }, st.cycleHours ? '' : num(hours)),
       h('td', { class: 'num' }, job ? `day ${job.promiseDay}` : ''),
-      h('td', { class: 'btns' },
-        h('button', { type: 'button', class: 'mini', disabled: i === 0, title: `Move ${lot.id} up the queue`, 'aria-label': `Move ${lot.id} up`, onclick: () => move(i, i - 1) }, '\u25B2'),
-        h('button', { type: 'button', class: 'mini', disabled: i === lots.length - 1, title: `Move ${lot.id} down the queue`, 'aria-label': `Move ${lot.id} down`, onclick: () => move(i, i + 1) }, '\u25BC')));
+      lot.inWork
+        ? h('td', { class: 'small muted nowrap' }, 'in work')
+        : h('td', { class: 'btns' },
+          h('button', { type: 'button', class: 'mini', disabled: i <= 0, title: `Move ${lot.id} up the queue`, 'aria-label': `Move ${lot.id} up`, onclick: () => move(i, i - 1) }, '\u25B2'),
+          h('button', { type: 'button', class: 'mini', disabled: i === waiting.length - 1, title: `Move ${lot.id} down the queue`, 'aria-label': `Move ${lot.id} down`, onclick: () => move(i, i + 1) }, '\u25BC')));
   });
 
   const fwd = load?.forwardHours;
