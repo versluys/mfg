@@ -71,7 +71,48 @@ button:focus-visible, [tabindex]:focus-visible, input:focus-visible { outline: 2
 .lgline { display: inline-block; width: 20px; height: 4px; border-radius: 2px; }
 .lgplate { display: inline-block; width: 13px; height: 8px; background: var(--ink-2); border: 1px solid var(--ink); transform: skewX(-24deg); }
 .lgnight { display: inline-block; width: 12px; height: 10px; background: #1a2c3f; border: 1px solid var(--ink); }
-.floorrow { min-width: 0; }
+.floorrow { min-width: 0; position: relative; }
+/* The job tracker (issue #55): slides in from the left over the shop view. */
+.trackbtn { border: 1px solid var(--ink); background: var(--sheet); padding: 2px 10px; font: 600 12.5px var(--tech); align-self: center; }
+.trackbtn.on { background: var(--ink); color: #fff; }
+.trackbtn.on kbd { color: #fff; background: transparent; border-color: rgba(255, 255, 255, .5); }
+.tracker { position: absolute; left: 0; top: 0; z-index: 6; width: min(620px, 100%); max-height: calc(100vh - 130px); overflow-y: auto; background: var(--sheet); border: 1.5px solid var(--ink); padding: 6px 16px 12px; box-shadow: 0 8px 24px rgba(21, 41, 61, .22);
+  transform: translateX(-106%); visibility: hidden; transition: transform .24s ease, visibility 0s linear .24s; }
+.tracker.open { transform: none; visibility: visible; transition: transform .24s ease; }
+.tracker .thead { display: flex; align-items: center; justify-content: space-between; position: sticky; top: -6px; z-index: 2; background: var(--sheet); padding: 6px 0 4px; }
+.tracker h2 { margin: 0; font-size: 15px; color: var(--ink); }
+.tracker h3 { margin: 14px 0 4px; font-size: 13.5px; color: var(--ink); border-top: 1px solid var(--ink); padding-top: 8px; }
+.tkey { margin: 0 0 6px; line-height: 1.9; }
+.trow { border-top: 1px solid var(--rule); padding: 7px 0 4px; }
+.trowhead { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.trowhead .swatch { align-self: center; }
+.tdue { margin-left: auto; font-size: 12px; color: var(--ink-2); }
+.ttrack { padding: 0 34px; }
+.tbar { position: relative; height: 73px; transition: height .2s ease; }
+.tline { position: absolute; left: 0; right: 0; bottom: 34px; height: 5px; border-radius: 3px; }
+.tend, .tstop { position: absolute; bottom: 0; height: 44px; width: 44px; margin-left: -22px; padding: 0; border: 0; background: none; text-align: center; font: inherit; color: inherit; }
+.tstart { left: 0; } .tfinish { left: 100%; }
+.tstop:not(:disabled) { cursor: pointer; }
+.tstop:disabled { opacity: 1; }
+.tdot, .tcap { position: absolute; left: 50%; bottom: 29.5px; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%; background: var(--sheet); border: 3px solid var(--ink); box-sizing: border-box; }
+.tcap { border-radius: 2px; }
+.tstop.bn .tdot { border-color: var(--red); background: var(--red); }
+.tstop:not(:disabled):hover .tdot, .tstop:focus-visible .tdot { outline: 2px solid var(--ink); outline-offset: 2px; }
+.tname { position: absolute; left: 50%; top: 17px; transform: translateX(-50%); white-space: nowrap; font: 10.5px var(--tech); color: var(--ink-2); }
+.tstop.low .tname, .tend.low .tname { top: 30px; }
+.tstop.bn .tname { color: var(--red); font-weight: 700; }
+.tend .tname { font-weight: 700; color: var(--ink); }
+.tchips { position: absolute; inset: 0; pointer-events: none; }
+.tchip { position: absolute; display: inline-block; width: 26px; height: 14px; margin-left: -13px; box-sizing: border-box; border: 1.5px solid var(--ink); background: var(--sheet); transform: skewX(-20deg); pointer-events: auto;
+  transition: left .55s ease, bottom .3s ease, background-color .2s ease; }
+.tchip b { display: block; transform: skewX(20deg); font: 700 10.5px/11px var(--tech); text-align: center; color: var(--ink); }
+.tchip.out { border-style: dashed; }
+.tchip.work, .tchip.done { border-color: var(--ink) !important; }
+.tkeychip { position: static; margin: 0 2px 0 6px; vertical-align: -2px; width: 18px; height: 11px; }
+.tkeychip.work { background: var(--ink-2); }
+.tnote { margin: 2px 0 0; }
+.ttotal { margin: 2px 0 6px; }
+.trecord td:first-child { white-space: normal; }
 .floorwrap { min-width: 0; display: flex; justify-content: center; }
 /* The station inspector is a phone sheet; on a desktop the station panel on the floor takes its place. */
 .sheet-station { display: none; }
@@ -336,6 +377,7 @@ footer .tapkeys { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .tracker, .tracker.open, .tchip, .tbar { transition: none; }
   .scene .mover { display: none; }
 }
 
@@ -388,6 +430,13 @@ footer .tapkeys { display: none; }
   .sheethead { display: flex; align-items: center; justify-content: space-between; position: sticky; top: 0; z-index: 1; background: var(--paper); padding: 8px 2px; padding-top: max(8px, env(safe-area-inset-top)); font: 700 17px var(--tech); border-bottom: 1px solid var(--ink); margin-bottom: 10px; }
   .close { border: 1px solid var(--ink); background: var(--sheet); padding: 0 16px; font: 700 14px var(--tech); }
   .panel { padding: 6px 12px 12px; }
+  /* The job tracker is a full-screen sheet on a phone, like the other panels. */
+  .trackbtn { min-height: 44px; padding: 0 14px; font-size: 14px; }
+  .tracker { position: fixed; inset: 0; z-index: 26; width: auto; max-height: none; border: 0; box-shadow: none; padding: 0 12px 24px; padding-top: env(safe-area-inset-top); -webkit-overflow-scrolling: touch; }
+  .tracker .thead { top: 0; padding: 8px 2px; background: var(--sheet); border-bottom: 1px solid var(--rule); }
+  .tracker h2 { font-size: 17px; }
+  .ttrack { padding: 0 30px; }
+  .tdue { margin-left: 0; width: 100%; }
   .facts { grid-template-columns: 100px 1fr; }
 
   /* Week review: full screen, tabs across the width, Floor hides it. */
