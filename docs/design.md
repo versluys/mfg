@@ -118,7 +118,7 @@ The typed contract lives in `src/shared/game.ts`. The Lead extends it for each p
 
 ## 8. Out of scope
 
-Process windows, multiplayer, physics-grade simulation, branded machines or real company names, scoring or telemetry for instruction, and a phone layout until Eric asks for one.
+Process windows, multiplayer, physics-grade simulation, branded machines or real company names, and scoring or telemetry for instruction. (A phone layout was here; Eric made it a requirement on Dec 17.)
 
 ## Open questions for Eric
 
