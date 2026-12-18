@@ -29,7 +29,8 @@ A move in the wrong phase throws `MoveError` with the reason in plain words. Eve
 
 How many station hours exist in a given game hour. This is what makes post-processing the bottleneck in a printing shop: not a script, the calendar.
 
-- **Around the clock**: a station that needs no operator (an unattended printer or furnace), or whose `hoursPerTurn` is 168 or more, works `hoursPerTurn / 168` hours in every hour of the week, nights and weekends included. A 140 h printer gives 0.83 h each hour.
+- **Batch stations** (a furnace, any station with `cycleHours`): every hour of the week is available (1 h each hour). When a load may start is a separate rule, the load window in section 5.
+- **Around the clock**: a station that needs no operator (an unattended printer), or whose `hoursPerTurn` is 168 or more, works `hoursPerTurn / 168` hours in every hour of the week, nights and weekends included. A 140 h printer gives 0.83 h each hour.
 - **Day shift**: a station that needs an operator works `hoursPerTurn / 5` hours each weekday starting at 08:00. A 40 h bench works 08:00 to 16:00, Monday to Friday. A 15 h inspection station works 08:00 to 11:00. A fractional last hour is a partial hour.
 - Outside processes have no calendar; they have a lead time (section 6).
 - Rule constants: shift start 08:00, five shift days. Calendar choices, not tuning values. The Lead's instruction said "hoursPerTurn >= 168 runs around the clock"; the sim also runs any station that needs no operator around the clock, because a 140 h unattended printer on a day shift would be nonsense. Flagged for the Lead.
@@ -39,6 +40,7 @@ How many station hours exist in a given game hour. This is what makes post-proce
 - Labor is per station. `crew[station]` is the number of people at a station that needs an operator. Each person adds the station's base hours: weekly capacity is `hoursPerTurn x crew`, and in each shift hour the station works `crew` times the calendar hours. People do not move to where work piles up.
 - A station that needs an operator and has no crew does nothing. A bought station starts with no crew, so buying a second bench without hiring someone for it changes nothing.
 - A station that runs unattended works its base hours with no crew. Hiring for it is rejected.
+- A batch station needs no crew to start a load (issue #25), whatever its `needsOperator` says. Hiring for it is rejected: once loaded it runs in clock time, and another person adds nothing.
 - `hire-operator` adds one person to a named station. Wages arrive with cash flow (issue #6).
 
 ## 4. Stations, queues and work (design 4)
@@ -68,6 +70,14 @@ A station with `cycleHours` is a batch station. A cycle takes `cycleHours` howev
 - Otherwise the station waits and tries the next family in its queue. Waiting to fill a load is time the parts spend in the queue, which is the lesson: batch steps add waiting, not just processing.
 - Setup on a family change applies to batch stations too.
 
+### Loaded on shift, run in real hours (Eric, Dec 17; issue #25)
+
+- **Load window.** A batch station starts a load only in an hour that begins inside the day shift: weekdays, 08:00 to 16:00 (the shift calendar of section 2; rule constants `SHIFT_START_HOUR` 8, `SHIFT_HOURS` 8, `SHIFT_DAYS` 5). A person loads the furnace.
+- **Clock time.** Once started, a cycle runs `setup (if a changeover) + cycleHours` of clock time straight through, nights and weekends included. A 10 h cycle loaded Monday 08:00 is done at 18:00; one loaded Friday 15:00 is done Saturday 01:00.
+- **Consequences.** A load ready at 16:00 or later waits for the next weekday morning; one ready Friday evening waits for Monday 08:00. A 10 h cycle started at 08:00 ends after the shift, so the next load waits for tomorrow: at most one 10 h load starts per weekday.
+- **Known simplification.** Loading and unloading take no one's time. The bench technician's load time is not modeled yet, so loading the furnace costs the bench nothing.
+- `hoursPerTurn` of a batch station (Option A: 50) is the Designer's statement of how many cycle hours it can run in a week. The sim uses it only as the weekly capacity for the bottleneck ranking and routing (section 4 and 7); the clock itself is set by the load window and `cycleHours`.
+
 ## 6. Outside processes (design 4)
 
 - A lot that reaches an outside process is paid for on dispatch (`pricePerPart x quantity`, ledger kind `outside`) and leaves every queue (`station: null`).
@@ -76,7 +86,8 @@ A station with `cycleHours` is a batch station. A cycle takes `cycleHours` howev
 ## 7. Load and the bottleneck (design 4, truth 8)
 
 - `queueHours` for a station: hours left on started work, plus every queued lot's hours, with setup added at each changeover in queue order. Batch stations count one cycle per full or partial load per family and step. These are station hours; a crew of two clears them in half the time.
-- `utilization`: station hours worked in the last full week divided by station hours available in it (calendar times crew). Zero before the first week ends, and zero for a station with no crew.
+- `utilization`: station hours worked in the last full week divided by station hours available in it (calendar times crew). Zero before the first week ends, and zero for a station with no crew. For a batch station that is cycle hours run (plus setup) divided by 168, every clock hour of the week (issue #25).
+- Known limit: a lot's queue hours count only its current step. A plate waiting for depowder at the bench (0.5 h) will come back to the bench for the saw and support removal later, and that later work is not in the bench's queue hours. A re-entrant station's load is understated, so the bottleneck label can point at a smaller queue elsewhere (Option A at week 4 reads inspection). Flagged for the Lead.
 - **Bottleneck**: the station with the largest `queueHours / weekly capacity`. A station with work waiting and no crew has zero capacity and is the bottleneck. Outside processes are never the bottleneck. Ties go to the earlier station. Null when no work waits anywhere.
 
 ## 8. Cash in this build

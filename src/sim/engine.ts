@@ -117,6 +117,7 @@ export function applyMove(state: SimState, move: ShopMove): SimState {
       // Wages are part of cash flow (issue #6); here the person only adds the station's base hours.
       const st = s.stations.find(x => x.id === move.station);
       if (!st) throw new MoveError(`No station ${move.station}.`);
+      if (st.cycleHours !== undefined) throw new MoveError(`${st.name} runs its cycles in clock time once loaded; another person adds no hours there.`);
       if (!st.needsOperator) throw new MoveError(`${st.name} runs unattended; another person adds no hours there.`);
       s.crew[st.id] = (s.crew[st.id] ?? 0) + 1;
       s.flow.events.push(`Hired a person for ${st.name}: crew of ${s.crew[st.id]}, ${s.crew[st.id]! * st.hoursPerTurn} h a week.`);

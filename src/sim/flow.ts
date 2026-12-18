@@ -11,7 +11,7 @@ import {
   type StationLoad,
   type Tick,
 } from '../shared/game';
-import { hoursAvailable } from './calendar';
+import { hoursAvailable, inLoadWindow } from './calendar';
 import type { ActiveWork, SimState } from './types';
 
 const EPS = 1e-9;
@@ -37,9 +37,11 @@ export function isBatch(st: Station): boolean {
  * How many people's worth of base hours a station has. Design 5.6, assumption 2: labor is per station
  * and people do not move. A station that needs an operator gets hoursPerTurn for each person in its
  * crew and does nothing with none. A station that runs unattended gets its base hours with no crew.
+ * A batch station needs no crew to start a load (issue #25; the loading time is not modeled yet).
  */
 export function crewFactor(s: SimState, st: Station): number {
   if (st.kind === 'outside') return 0;
+  if (isBatch(st)) return 1;
   return st.needsOperator ? Math.max(0, s.crew[st.id] ?? 0) : 1;
 }
 
@@ -48,7 +50,11 @@ export function stationHoursAt(s: SimState, st: Station, tick: Tick): number {
   return crewFactor(s, st) * hoursAvailable(st, tick);
 }
 
-/** Weekly capacity in hours: base hours times the crew. */
+/**
+ * Weekly capacity in hours: base hours times the crew. For a batch station this is the Designer's
+ * hoursPerTurn (cycle hours it can run in a week given the load window), used to rank the bottleneck
+ * and route lots. Its utilization is measured against all 168 clock hours instead.
+ */
 export function weeklyCapacity(s: SimState, st: Station): number {
   return crewFactor(s, st) * st.hoursPerTurn;
 }
@@ -234,7 +240,8 @@ function moreComing(s: SimState, st: Station, family: FamilyId): boolean {
  * - Batch stations load parts of one family at one step, up to the load size (the step's
  *   partsPerLoad, else the station's batchSize), splitting a lot if needed. A load goes in when it is
  *   full, when no more parts of that family are coming, or when a part in it has waited a full week
- *   (168 h). Otherwise the station waits for the load to fill and tries the next family.
+ *   (168 h). Otherwise the station waits for the load to fill and tries the next family. A load only
+ *   starts during the day shift (weekdays 08:00 to 16:00); once started it runs in clock time.
  */
 function startWork(s: SimState, st: Station): ActiveWork | null {
   const queue = queuedLots(s, st.id);
@@ -248,6 +255,8 @@ function startWork(s: SimState, st: Station): ActiveWork | null {
     s.lastFamily[st.id] = fam.id;
     return { lots: [head.id], family: fam.id, hoursLeft: hours, parts: head.quantity };
   }
+  // A person loads the furnace, so a load starts only on the day shift (issue #25).
+  if (!inLoadWindow(s.tick)) return null;
   for (const g of batchGroups(s, queue)) {
     const size = loadSize(st, g.step);
     const parts = g.lots.reduce((n, l) => n + l.quantity, 0);
