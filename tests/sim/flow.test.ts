@@ -1,6 +1,6 @@
 // Queues, the bottleneck, setup, batching and outside processes. Owned by the Sim agent.
 import { describe, expect, it } from 'vitest';
-import { applyMove, buildView, createShop, queueHours, runToReview, step, type SimState, type StartingShop } from '../../src/sim/index';
+import { applyMove, buildView, createGame, queueHours, runToReview, step, type SimState, type StartingShop } from '../../src/sim/index';
 import { furnaceShop, miniShop, station, stepAt, wonJob } from './fixture';
 
 /** In each week review: release the next 50-part job, apply any extra moves, resume, run the week. */
@@ -18,7 +18,7 @@ const qh = (s: SimState, id: string): number => queueHours(s, s.stations.find(x 
 
 describe('queues and the bottleneck (design 4, truth 8)', () => {
   it('a queue builds week after week where load exceeds capacity', () => {
-    let s = createShop(miniShop(), 1);
+    let s = createGame(miniShop(), 1);
     const benchQueue: number[] = [];
     for (let w = 0; w < 5; w++) {
       s = runWeeks(s, 1, w + 1);
@@ -31,7 +31,7 @@ describe('queues and the bottleneck (design 4, truth 8)', () => {
   });
 
   it('a bought machine with nobody to run it moves nothing; adding a person moves the bottleneck to the next constraint', () => {
-    let s = createShop(miniShop(), 1);
+    let s = createGame(miniShop(), 1);
     s = runWeeks(s, 4, 1);
     expect(buildView(s).bottleneck).toBe('bench');
 
@@ -52,7 +52,7 @@ describe('queues and the bottleneck (design 4, truth 8)', () => {
   it('a station with work and no crew has zero capacity and is the bottleneck', () => {
     const start = miniShop();
     start.crew = { bench: 0, mill: 1, inspect: 1 };
-    let s = createShop(start, 1);
+    let s = createGame(start, 1);
     s = runWeeks(s, 1, 1);
     expect(s.flow.lastWorked.bench).toBe(0);
     expect(buildView(s).bottleneck).toBe('bench');
@@ -64,6 +64,9 @@ describe('setup on changeover', () => {
     cash: 0,
     stations: [station({ id: 'mill', process: 'mill', setupHours: 2, setupOn })],
     crew: { mill: 1 },
+    overheadPerTurn: 0,
+    customers: [],
+    offers: [],
     families: [
       { id: 'A', name: 'A', material: '316L', materialCostPerPart: 0, route: [stepAt('mill', 1)] },
       { id: 'B', name: 'B', material: '316L', materialCostPerPart: 0, route: [stepAt('mill', 1)] },
@@ -74,7 +77,7 @@ describe('setup on changeover', () => {
     ['a1', 'b1', 'a2'].reduce((x, job) => applyMove(x, { type: 'release', job, lotSize: 3 }), s);
 
   it('pays setup at every family change in queue order', () => {
-    const s = release(createShop(shop(), 1));
+    const s = release(createGame(shop(), 1));
     expect(qh(s, 'mill')).toBe(3 * 2 + 9); // A, B, A: three setups
     const [l1, l2, l3] = s.lots.map(l => l.id);
     const grouped = applyMove(s, { type: 'reorder-queue', station: 'mill', lots: [l1!, l3!, l2!] });
@@ -87,14 +90,14 @@ describe('setup on changeover', () => {
       while (s.lots.some(l => l.station !== null)) s = step(s, 1);
       return s.tick;
     };
-    const s = release(createShop(shop(), 1));
+    const s = release(createGame(shop(), 1));
     const [l1, l2, l3] = s.lots.map(l => l.id);
     const grouped = applyMove(s, { type: 'reorder-queue', station: 'mill', lots: [l1!, l3!, l2!] });
     expect(finishTick(grouped)).toBeLessThan(finishTick(s));
   });
 
   it("with setupOn 'material' only a material change costs setup", () => {
-    const s = release(createShop(shop('material'), 1));
+    const s = release(createGame(shop('material'), 1));
     expect(qh(s, 'mill')).toBe(2 + 9); // one setup from cold, A and B share 316L
   });
 });
@@ -102,7 +105,7 @@ describe('setup on changeover', () => {
 describe('furnace batching', () => {
   /** Run until every lot has left the furnace, recording the parts in each load as it starts. */
   function loads(start: StartingShop, release: (s: SimState) => SimState = s => s): number[] {
-    let s = createShop(start, 1);
+    let s = createGame(start, 1);
     for (const j of s.jobs) s = applyMove(s, { type: 'release', job: j.id, lotSize: 4 });
     s = release(s);
     s = applyMove(s, { type: 'end-turn' });
@@ -133,7 +136,7 @@ describe('furnace batching', () => {
   });
 
   it('a cycle takes the same hours however full the load is', () => {
-    let s = createShop(furnaceShop({ partsPerLoad: 12, quantities: [2] }), 1);
+    let s = createGame(furnaceShop({ partsPerLoad: 12, quantities: [2] }), 1);
     s = applyMove(s, { type: 'release', job: 'F1', lotSize: 2 });
     s = applyMove(s, { type: 'end-turn' });
     while (!s.flow.active.furnace) s = step(s, 1);
@@ -143,7 +146,7 @@ describe('furnace batching', () => {
   });
 
   it('a partial load waiting a full week goes in even if more parts are still coming', () => {
-    let s = createShop(furnaceShop({ partsPerLoad: 12, quantities: [8] }), 1);
+    let s = createGame(furnaceShop({ partsPerLoad: 12, quantities: [8] }), 1);
     s = applyMove(s, { type: 'release', job: 'F1', lotSize: 4 });
     s = applyMove(s, { type: 'end-turn' });
     while (!s.lots.some(l => l.station === 'furnace')) s = step(s, 1);
@@ -168,12 +171,15 @@ describe('outside processes', () => {
       station({ id: 'inspect', process: 'inspect', kind: 'inspection' }),
     ],
     crew: { bench: 1, inspect: 1 },
+    overheadPerTurn: 0,
+    customers: [],
+    offers: [],
     families: [{ id: 'P', name: 'P', materialCostPerPart: 0, route: [stepAt('bench', 0.1), stepAt('heat', 0), stepAt('inspect', 0.1)] }],
     jobs: [wonJob('J1', 'P', 5)],
   });
 
   it('a lot sent out is paid for and comes back after leadTurns x 168 hours, review pauses included', () => {
-    let s = createShop(shop(), 1);
+    let s = createGame(shop(), 1);
     s = applyMove(s, { type: 'release', job: 'J1', lotSize: 5 });
     s = applyMove(s, { type: 'end-turn' });
     while (s.flow.outsideDue.L1 === undefined) s = step(s, 1);

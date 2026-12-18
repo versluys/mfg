@@ -107,7 +107,11 @@ The sim keeps these in `SimState.flow` until the contract has a place for them:
 - `events`: the account behind `lastTurnEvents`.
 - `nextLot`: lot id counter.
 
-The PR #15 names (`Tick`, `TICKS_PER_WEEK`, `ClockPhase`, `MOVES_ANY_TIME`, `MOVES_IN_REVIEW`, `tick`, `phase`, `crew`, `overheadPerTurn`, `setupOn`, `partsPerLoad`, `catchRate`, `label`, `material`, `hire-operator` with a station, `moveLog` with ticks) are mirrored in `src/sim/types.ts` and switch to the contract once #15 merges.
+All other types come from the contract in `src/shared/game.ts`: `SimState` is the contract's `ShopState` plus `flow`, `buildView` returns a `ShopView`, moves are `ShopMove`, and phase checks read the contract's `MOVES_ANY_TIME` and `MOVES_IN_REVIEW` lists. `src/sim/types.ts` holds only `flow` and `MoveError`.
+
+## 11a. Starting a game
+
+`createGame(start, seed)` takes the contract's `StartingShop` (the scenario's opening position from `src/data/`) and returns a `SimState` at tick 0, paused in week review. `createShop` is the same function under its old name. Crew is copied for every station that needs an operator (missing entries become 0). Inspection sampling starts at 1 (every part) at each inspection station. Scripted customers that post later offers are game data the Designer keeps in `src/data/`; the sim reads them when quoting lands (issue #6).
 
 ## 12. Extension points
 

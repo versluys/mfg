@@ -1,6 +1,6 @@
 // Determinism and replay: same seed and moves give the same game at any clock speed. Owned by the Sim agent.
 import { describe, expect, it } from 'vitest';
-import { applyMove, createRng, createShop, hashState, replay, step, type SimState } from '../../src/sim/index';
+import { applyMove, createRng, createGame, hashState, replay, step, type SimState } from '../../src/sim/index';
 import { miniShop } from './fixture';
 
 const WEEKS = 20;
@@ -11,7 +11,7 @@ const WEEKS = 20;
  * move happens mid-week, at a fixed tick.
  */
 function play(seed: number, chunk: () => number): SimState {
-  let s = createShop(miniShop(WEEKS), seed);
+  let s = createGame(miniShop(WEEKS), seed);
   while (s.turn <= WEEKS) {
     if (s.phase === 'week-review') {
       const w = s.turn;
@@ -54,7 +54,7 @@ describe('determinism and replay', () => {
   });
 
   it('the hash notices a different move', () => {
-    const a = createShop(miniShop(), 7);
+    const a = createGame(miniShop(), 7);
     const b = applyMove(a, { type: 'set-sampling', station: 'inspect', share: 0.5 });
     expect(hashState(a)).not.toBe(hashState(b));
   });

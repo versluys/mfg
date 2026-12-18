@@ -2,10 +2,11 @@
 // Built field by field so nothing hidden (undetected defects, escapes, RNG state, customers' maximum
 // prices, sim bookkeeping) can reach the UI by accident.
 import { computeLoads, findBottleneck } from './flow';
-import type { SimState, SimView } from './types';
+import type { ShopView } from '../shared/game';
+import type { SimState } from './types';
 
-export function buildView(s: SimState): SimView {
-  const view: SimView = {
+export function buildView(s: SimState): ShopView {
+  const view: ShopView = {
     tick: s.tick,
     phase: s.phase,
     turn: s.turn,
