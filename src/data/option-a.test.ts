@@ -3,15 +3,17 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { optionA } from './index';
+import type { StartingShop } from '../shared/game';
+import { optionA, optionACustomerProfiles, optionAPlates, optionASettings, optionAWages } from './index';
 
-const shop = optionA;
+const shop: StartingShop = optionA;
+const profiles = optionACustomerProfiles;
 const stationFor = (process: string) => shop.stations.find((s) => s.process === process);
 
 /** Average weekly demand in parts per family, from the customer cadences. */
 function weeklyDemand(): Record<string, number> {
   const d: Record<string, number> = {};
-  for (const p of shop.customerProfiles) d[p.family] = (d[p.family] ?? 0) + p.quantity / p.everyTurns;
+  for (const p of profiles) d[p.family] = (d[p.family] ?? 0) + p.quantity / p.everyTurns;
   return d;
 }
 
@@ -58,13 +60,17 @@ describe('Option A data', () => {
           expect(step.reworkToStep).toBeLessThan(f.route.length);
         }
         if (st!.kind === 'inspection') expect(step.catchRate).toBeGreaterThan(0);
-        if (st!.cycleHours !== undefined) expect(step.partsPerLoad).toBe(f.partsPerPlate);
+        if (st!.cycleHours !== undefined) expect(step.partsPerLoad).toBe(optionAPlates[f.id]!.partsPerPlate);
         expect(step.baseDefectRate).toBeGreaterThanOrEqual(0);
         expect(step.baseDefectRate).toBeLessThan(1);
       });
     }
-    for (const c of shop.crew) expect(shop.stations.some((s) => s.id === c.station)).toBe(true);
-    for (const p of shop.customerProfiles) {
+    for (const id of Object.keys(shop.crew)) expect(shop.stations.some((s) => s.id === id)).toBe(true);
+    for (const id of Object.keys(optionAWages)) expect(shop.crew[id]).toBeGreaterThan(0);
+    for (const id of Object.keys(optionASettings.inspectionSampling))
+      expect(shop.stations.find((s) => s.id === id)?.kind).toBe('inspection');
+    for (const f of shop.families) expect(optionAPlates[f.id]).toBeDefined();
+    for (const p of profiles) {
       expect(shop.families.some((f) => f.id === p.family)).toBe(true);
       expect(shop.customers.some((c) => c.id === p.customer)).toBe(true);
     }
@@ -92,14 +98,14 @@ describe('Option A data', () => {
     const d = weeklyDemand();
     let revenue = 0;
     let material = 0;
-    for (const p of shop.customerProfiles) revenue += (p.quantity / p.everyTurns) * p.maxPricePerPart;
+    for (const p of profiles) revenue += (p.quantity / p.everyTurns) * p.maxPricePerPart;
     for (const f of shop.families) material += (d[f.id] ?? 0) * f.materialCostPerPart;
     const fixed =
       shop.overheadPerTurn +
       shop.stations.reduce((a, s) => a + s.costPerTurn, 0) +
-      shop.crew.reduce((a, c) => a + c.wagePerTurn, 0);
+      Object.entries(shop.crew).reduce((a, [id, n]) => a + n * (optionAWages[id] ?? 0), 0);
     expect(revenue - material - fixed).toBeGreaterThan(0);
     // Weeks of fixed burn the starting cash covers: under 10, while the first receipt comes near week 7.
-    expect(shop.startingCash / (fixed + material)).toBeLessThan(10);
+    expect(shop.cash / (fixed + material)).toBeLessThan(10);
   });
 });

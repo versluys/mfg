@@ -1,66 +1,34 @@
-// Designer-local types. Owned by the Designer.
-// These extend the Phase 1 contract in src/shared/game.ts with fields the starting shop needs but the
-// contract does not carry yet. Each one is listed in the Option A PR as a proposed contract change for
-// the Lead. Sim should treat them as data it may read, not as rules, until the Lead moves them into
-// the contract or rejects them.
+// Designer-only data types. Owned by the Designer.
+// The opening position itself is the contract StartingShop in src/shared/game.ts. The types here hold
+// game data the contract leaves to src/data/: how scripted customers post offers, what each person
+// costs, who the player can hire, and the build plate numbers behind each family's route.
+// Sim may read them as data. They are not rules.
 
-import type {
-  CustomerId,
-  CustomerRecord,
-  FamilyId,
-  PartFamily,
-  RouteStep,
-  Station,
-  StationId,
-  Usd,
-} from '../shared/game';
-
-/** Whether a stainless powder change on the printer is needed between two families. */
-export type Alloy = '316L' | '17-4PH';
+import type { CustomerId, FamilyId, StationId, Usd } from '../shared/game';
 
 /**
- * A route step with a human label and Designer extras.
- * - `label`: the name of the step on screen. Several steps can share one process (and so one station),
- *   which is how per-station labor makes depowder, saw and support removal compete for one technician.
- * - `catchRate`: inspection steps only. Share of hidden defects an inspection finds, 0 to 1.
- * - `partsPerLoad`: batch steps only. How many parts of this family fill one load. A furnace load is one
- *   build plate, and a plate holds a different count for each family, so a single Station.batchSize
- *   cannot say it.
+ * Weekly loaded cost (wage, taxes, benefits) of each person in the starting crew, by station. Labor is
+ * per station (design 5.6, assumption 2), so a station's crew count times this is its weekly labor cost.
+ * Zero for a station run by the owner, who takes no wage in the sim.
  */
-export interface DesignerRouteStep extends RouteStep {
-  label: string;
-  catchRate?: number;
-  partsPerLoad?: number;
+export type StartingWages = Record<StationId, Usd>;
+
+/** A role the player can hire into, and the station that person becomes the capacity of. */
+export interface HireOption {
+  role: string;
+  station: StationId;
+  /** Loaded weekly cost of the new hire. */
+  wagePerTurn: Usd;
 }
 
-/** A part family with Designer extras: the alloy (for powder changes) and how many fit on a plate. */
-export interface DesignerPartFamily extends PartFamily {
-  route: DesignerRouteStep[];
-  alloy: Alloy;
+/** How a family's parts sit on a build plate. The route's print and furnace steps are derived from these. */
+export interface PlateNumbers {
   /** Parts nested on one build plate. Releasing a lot in whole plates avoids printing a part-empty plate. */
   partsPerPlate: number;
   /** Printer hours for one full plate, excluding the build setup. */
   buildHoursPerPlate: number;
   /** Printer hours per plate for plate install, powder load and inert gas purge. */
   buildSetupHoursPerPlate: number;
-}
-
-/**
- * One person on the payroll. Labor is per station (design 5.6, assumption 2): each person is the
- * capacity of one station and does not move to where work piles up.
- */
-export interface CrewMember {
-  role: string;
-  station: StationId;
-  /** Loaded weekly cost (wage, taxes, benefits). Zero for the owner, who takes no wage in the sim. */
-  wagePerTurn: Usd;
-}
-
-/** A role the player can hire into, and the station that person becomes the capacity of. */
-export interface HireOption {
-  role: string;
-  station: StationId;
-  wagePerTurn: Usd;
 }
 
 /**
@@ -89,21 +57,12 @@ export interface CustomerProfile {
   escapeCostsNextOrder: boolean;
 }
 
-/** The whole starting shop, as one object Sim and QA can load. */
-export interface StartingShop {
+/** Scenario settings that are not part of the contract StartingShop. */
+export interface ScenarioSettings {
   id: string;
   name: string;
-  startingCash: Usd;
-  /** Rent, utilities and insurance per turn, not tied to a station. */
-  overheadPerTurn: Usd;
   /** Customer payment terms in days after delivery. */
   paymentTermsDays: number;
-  stations: Station[];
-  families: DesignerPartFamily[];
-  crew: CrewMember[];
-  hireOptions: HireOption[];
-  customers: CustomerRecord[];
-  customerProfiles: CustomerProfile[];
   /** Starting share of parts inspected at each inspection station, 0 to 1. */
   inspectionSampling: Record<StationId, number>;
 }

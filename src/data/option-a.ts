@@ -15,14 +15,8 @@
 // Acronyms: LPBF, laser powder bed fusion (a laser melts metal powder layer by layer on a steel build
 // plate). 316L and 17-4PH are two common stainless steels.
 
-import type { CustomerRecord, Station } from '../shared/game';
-import type {
-  Alloy,
-  CustomerProfile,
-  DesignerPartFamily,
-  DesignerRouteStep,
-  StartingShop,
-} from './types';
+import type { CustomerRecord, FamilyId, PartFamily, RouteStep, StartingShop, Station } from '../shared/game';
+import type { CustomerProfile, HireOption, PlateNumbers, ScenarioSettings, StartingWages } from './types';
 
 // ---------- Stations ----------
 
@@ -32,7 +26,8 @@ const printer: Station = {
   kind: 'machine',
   process: 'print',
   hoursPerTurn: 140, // tuning: 24/7 (168 h) at about 83% uptime; runs unattended nights and weekends
-  setupHours: 6, // tuning: powder change between families; overstated for a 316L to 316L change (see PR, proposed contract change)
+  setupHours: 6, // tuning: powder change, paid only when the alloy changes (316L to 17-4PH or back)
+  setupOn: 'material',
   batchSize: 1, // tuning: modeled per part; the per-build setup is folded into hoursPerPart below
   needsOperator: false, // tuning: unattended; plate setup labor is not charged to the bench (a known understatement)
   purchasePrice: 30_000, // tuning: down payment on a financed second printer
@@ -115,7 +110,7 @@ const stepIndex = (label: StepLabel): number => ROUTE_ORDER.indexOf(label);
 interface FamilyNumbers {
   id: string;
   name: string;
-  alloy: Alloy;
+  material: '316L' | '17-4PH';
   materialCostPerPart: number;
   partsPerPlate: number;
   buildHoursPerPlate: number;
@@ -131,8 +126,8 @@ interface FamilyNumbers {
   catchRate: number;
 }
 
-function buildFamily(f: FamilyNumbers): DesignerPartFamily {
-  const route: DesignerRouteStep[] = [
+function buildFamily(f: FamilyNumbers): PartFamily {
+  const route: RouteStep[] = [
     {
       label: 'print',
       process: 'print',
@@ -196,23 +191,27 @@ function buildFamily(f: FamilyNumbers): DesignerPartFamily {
   return {
     id: f.id,
     name: f.name,
+    material: f.material,
     materialCostPerPart: f.materialCostPerPart,
-    alloy: f.alloy,
-    partsPerPlate: f.partsPerPlate,
-    buildHoursPerPlate: f.buildHoursPerPlate,
-    buildSetupHoursPerPlate: f.buildSetupHoursPerPlate,
     route,
   };
 }
+
+/** The plate numbers of a family, kept beside the contract family for release sizing and checks. */
+const plateOf = (f: FamilyNumbers): PlateNumbers => ({
+  partsPerPlate: f.partsPerPlate,
+  buildHoursPerPlate: f.buildHoursPerPlate,
+  buildSetupHoursPerPlate: f.buildSetupHoursPerPlate,
+});
 
 // Printer hours per part are consistent with a single-laser build rate of 8 to 30 cubic centimeters per
 // hour run at about 80% of nameplate, sourced [S2], for parts of 30 to 60 cubic centimeters plus supports.
 // The part sizes themselves are tuning.
 
-const manifold = buildFamily({
+const manifoldNumbers: FamilyNumbers = {
   id: 'manifold',
   name: 'Manifold block (316L, internal channels, ports machined after)',
-  alloy: '316L',
+  material: '316L',
   materialCostPerPart: 45, // tuning
   partsPerPlate: 6, // tuning
   buildHoursPerPlate: 30, // tuning: 5.0 printer h per part
@@ -226,12 +225,12 @@ const manifold = buildFamily({
   supportDefect: 0.02, // tuning
   machiningDefect: 0.04, // tuning
   catchRate: 0.8, // tuning
-});
+};
 
-const bracket = buildFamily({
+const bracketNumbers: FamilyNumbers = {
   id: 'bracket',
   name: 'Topology bracket (17-4PH, organic shape, many overhangs)',
-  alloy: '17-4PH',
+  material: '17-4PH',
   materialCostPerPart: 25, // tuning
   partsPerPlate: 12, // tuning
   buildHoursPerPlate: 30, // tuning: 2.5 printer h per part
@@ -245,12 +244,12 @@ const bracket = buildFamily({
   supportDefect: 0.04, // tuning
   machiningDefect: 0.02, // tuning
   catchRate: 0.8, // tuning
-});
+};
 
-const nozzle = buildFamily({
+const nozzleNumbers: FamilyNumbers = {
   id: 'nozzle',
   name: 'Fluid nozzle (316L, internal passages)',
-  alloy: '316L',
+  material: '316L',
   materialCostPerPart: 30, // tuning
   partsPerPlate: 10, // tuning
   buildHoursPerPlate: 32, // tuning: 3.2 printer h per part
@@ -264,7 +263,9 @@ const nozzle = buildFamily({
   supportDefect: 0.03, // tuning
   machiningDefect: 0.03, // tuning
   catchRate: 0.6, // tuning: trapped powder in passages is hard to see
-});
+};
+
+const familyNumbers = [manifoldNumbers, bracketNumbers, nozzleNumbers];
 
 // ---------- Customers ----------
 
@@ -323,25 +324,50 @@ const customerProfiles: CustomerProfile[] = [
 
 // ---------- The whole starting shop ----------
 
+/** Option A's opening position as the contract StartingShop. The sim builds a ShopState from it and a seed. */
 export const optionA: StartingShop = {
+  cash: 70_000, // tuning: about 9 weeks of fixed burn; first receipt lands around week 6 or 7
+  stations: [printer, furnace, bench, mill, inspection],
+  crew: {
+    bench: 1, // tuning: one technician
+    mill: 1, // tuning: one machinist
+    inspection: 1, // tuning: the owner
+  },
+  overheadPerTurn: 1_200, // tuning: rent, utilities, insurance
+  families: familyNumbers.map(buildFamily),
+  customers,
+  offers: [], // the first offers come from customerProfiles at turn 0
+  jobs: [], // a new shop has no won jobs
+};
+
+// ---------- Data beside the start (not contract) ----------
+
+/** Scenario name, payment terms and the starting inspection sampling. */
+export const optionASettings: ScenarioSettings = {
   id: 'option-a',
   name: 'Integrated metal printing shop',
-  startingCash: 70_000, // tuning: about 9 weeks of fixed burn; first receipt lands around week 6 or 7
-  overheadPerTurn: 1_200, // tuning: rent, utilities, insurance
   paymentTermsDays: 30, // tuning: design 7, net-30
-  stations: [printer, furnace, bench, mill, inspection],
-  families: [manifold, bracket, nozzle],
-  crew: [
-    { role: 'Technician', station: 'bench', wagePerTurn: 1_500 }, // tuning: loaded weekly cost
-    { role: 'Machinist', station: 'mill', wagePerTurn: 1_700 }, // tuning: loaded weekly cost
-    { role: 'Owner', station: 'inspection', wagePerTurn: 0 }, // tuning: the owner takes no wage in the sim
-  ],
-  hireOptions: [
-    { role: 'Technician', station: 'bench', wagePerTurn: 1_500 }, // tuning: loaded weekly cost
-    { role: 'Machinist', station: 'mill', wagePerTurn: 1_700 }, // tuning: loaded weekly cost
-    { role: 'Inspector', station: 'inspection', wagePerTurn: 1_600 }, // tuning: loaded weekly cost
-  ],
-  customers,
-  customerProfiles,
   inspectionSampling: { inspection: 1 }, // tuning: inspect every part at the start
 };
+
+/** Weekly loaded cost of each starting person, by station. */
+export const optionAWages: StartingWages = {
+  bench: 1_500, // tuning: technician, loaded weekly cost
+  mill: 1_700, // tuning: machinist, loaded weekly cost
+  inspection: 0, // tuning: the owner takes no wage in the sim
+};
+
+/** Roles the player can hire, each the capacity of one station. */
+export const optionAHireOptions: HireOption[] = [
+  { role: 'Technician', station: 'bench', wagePerTurn: 1_500 }, // tuning: loaded weekly cost
+  { role: 'Machinist', station: 'mill', wagePerTurn: 1_700 }, // tuning: loaded weekly cost
+  { role: 'Inspector', station: 'inspection', wagePerTurn: 1_600 }, // tuning: loaded weekly cost
+];
+
+/** How each scripted customer posts offers. */
+export const optionACustomerProfiles: CustomerProfile[] = customerProfiles;
+
+/** Build plate numbers per family. The print and furnace route steps are derived from these. */
+export const optionAPlates: Record<FamilyId, PlateNumbers> = Object.fromEntries(
+  familyNumbers.map((f) => [f.id, plateOf(f)]),
+);
