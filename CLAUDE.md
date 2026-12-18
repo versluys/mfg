@@ -12,7 +12,7 @@ The design is `docs/design.md`. Read it before any design work. Items marked **E
 
 - TypeScript (strict), Vite, Vitest
 - Plain DOM and SVG for the 2D screens. No 3D library until the roadmap reaches the 3D phase.
-- Cloudflare Worker serving `dist/` as static assets (`wrangler.toml`). Production at `mfg.versluys.us`, one preview URL per PR.
+- Cloudflare Worker serving `dist/` as static assets (`wrangler.toml`). Production at `mfg.versluys.us`. Cloudflare Workers Builds builds and deploys from GitHub (Eric, Dec 17): `main` deploys production, every other branch gets a preview URL that the Cloudflare bot posts on its PR. GitHub Actions does not deploy.
 - GitHub Actions, kept to a strict minutes budget (see "Actions budget" below).
 
 ## Commands
@@ -58,10 +58,10 @@ The game is a headless, deterministic simulation with screens on top.
 
 1. Lead turns the active phase in `ROADMAP.md` into GitHub issues, each with an owner label (`agent:sim`, `agent:designer`, `agent:ui`, `agent:qa`) and acceptance criteria.
 2. The owning agent works on branch `agent/<role>/<issue#>-<slug>`, commits only in its own paths, and opens a PR that says `Closes #<issue>`.
-3. CI runs typecheck, tests, build, ownership check and a preview deploy. The merge gate labels the PR.
+3. CI runs typecheck, tests, build and the ownership check. Cloudflare Workers Builds posts a preview link. The merge gate labels the PR.
 4. QA runs seeded games in its own session (not in Actions) and commits or comments the report.
 5. If the PR changes what Eric sees or how the game behaves, the Lead writes what to look for in the PR body before asking Eric to play the preview.
-6. Merge gate (below). Lead squash-merges. A push to `main` that touches app code deploys to production.
+6. Merge gate (below). Lead squash-merges. Workers Builds deploys `main` to production.
 
 The repo is the only shared memory. Agents never rely on another agent's conversation. Issues are requests, PRs are deliverables, `reports/` is evidence, `docs/` is the spec.
 
@@ -86,7 +86,7 @@ This repo is public, so standard runners cost no minutes. The budget still matte
 - **Push once.** Every push to a ready PR is a CI run. Batch commits locally and push when the work is finished.
 - **One job per workflow** where possible, each with `timeout-minutes`. `npm test` must stay under 60 seconds.
 - **The merge gate is cheap.** It checks out only two config paths, installs nothing, and on label events runs only for `eric-approved`.
-- **Deploys coalesce.** Deploy is path-filtered and cancels an older queued deploy, so a burst of merges deploys once.
+- **Deploys are not in Actions.** Cloudflare Workers Builds deploys and builds previews on Cloudflare's minutes. Do not add a deploy or preview job to a workflow.
 - `tests/gates/actions-budget.test.ts` fails a PR that adds a job without `timeout-minutes`, removes the CI path filter, or adds Playwright or a matrix to a workflow. Only the Lead edits workflows, and only within these rules.
 - The Lead runs `node scripts/ci/actions-usage.mjs` at the start of each cycle. Over 150 estimated runner-minutes in a month: pause non-urgent PRs and tell Eric.
 

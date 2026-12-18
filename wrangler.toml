@@ -1,11 +1,17 @@
 # Cloudflare Worker that serves the built game as static assets from ./dist. No Worker script yet.
+# Built and deployed by Cloudflare Workers Builds from GitHub (Eric, Dec 17): pushes to main deploy
+# production, other branches upload a preview version.
 name = "mfg"
 compatibility_date = "2026-12-01"
 workers_dev = true
-# One preview URL per PR (pr-<n>-mfg.<account>.workers.dev), uploaded by CI.
+# A preview URL per non-production branch build, posted on the PR by the Cloudflare bot.
 preview_urls = true
-# Production subdomain. Must sit above [assets]: anything after a [table] header belongs to that table.
+# Production subdomain. Top-level keys must sit above the first [table] header.
 routes = [{ pattern = "mfg.versluys.us", custom_domain = true }]
+
+# Wrangler runs this before deploy or versions upload, so Workers Builds needs no separate build step.
+[build]
+command = "npm run build"
 
 [assets]
 directory = "./dist"
