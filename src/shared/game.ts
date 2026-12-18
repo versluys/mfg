@@ -115,6 +115,8 @@ export interface Job {
   family: FamilyId;
   quantity: number;
   pricePerPart: Usd;
+  /** The day the customer needs the parts. Optional until the sim and data fill it everywhere. */
+  needDay?: Day;
   promiseDay: Day;
   status: JobStatus;
   shippedDay?: Day;
@@ -133,6 +135,9 @@ export interface Lot {
   station: StationId | null;
   /** Defects found by inspection and waiting for rework. Known to the player. */
   knownDefects: number;
+  /** True while the station is working on this lot. Only waiting lots can be reordered.
+   *  Optional until the sim fills it. */
+  inWork?: boolean;
 }
 
 export interface CustomerRecord {
