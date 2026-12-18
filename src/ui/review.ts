@@ -1,9 +1,12 @@
 // The week review: the clock stops at the end of each week. Three tabs: what happened (numbers, no
 // advice), the quote desk (cost buildup from the shop's own hours, yield and queues, with the cash
-// timing of the job), and upgrades. Continue resumes the clock.
+// timing of the job), and upgrades. Continue resumes the clock. On a phone the review fills the
+// screen, the tabs span its width, a Floor button hides it to look at the shop, and wide tables
+// stack one row per card (styles.css, .tbl.stack).
 import type { LedgerKind, ShopMove, Station, ShopView } from '../shared/game';
 import { cashTimeline } from './cash-timeline';
-import { annotate, h, num, pct, term, usd } from './dom';
+import { annotate, h, num, pct, stacked, term, usd } from './dom';
+import { isCompact } from './layout';
 import { EMPTY_BOOK, emptyBook } from './panels';
 import { estimateQuote, weeklyHours } from './quote-math';
 
@@ -22,7 +25,12 @@ const KIND_LABEL: Record<LedgerKind, string> = {
   receipt: 'Customer payments', purchase: 'Equipment bought', hire: 'Hiring',
 };
 
-export function review(view: ShopView, rs: ReviewState, submit: Submit, onContinue: () => void, rerender: () => void): HTMLElement {
+/** Width for the cash timeline: the review's full width on desktop, the screen width on a phone. */
+function chartWidth(): number {
+  return isCompact() ? Math.max(300, Math.min(1090, window.innerWidth - 28)) : 1090;
+}
+
+export function review(view: ShopView, rs: ReviewState, submit: Submit, onContinue: () => void, rerender: () => void, onHide: () => void): HTMLElement {
   const tabs: [ReviewTab, string, string][] = [['summary', 'What happened', 's'], ['quote', 'Quote desk', 'q'], ['upgrades', 'Upgrades', 'u']];
   const tabBar = h('div', { class: 'tabs', role: 'tablist' }, tabs.map(([id, label, key]) =>
     h('button', {
@@ -34,10 +42,13 @@ export function review(view: ShopView, rs: ReviewState, submit: Submit, onContin
   const title = view.tick === 0 ? 'Week 1, before the clock starts' : `End of week ${view.turn - 1}`;
   return h('div', { class: 'review', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
     h('header', {},
-      h('h1', {}, title),
-      h('span', { class: 'muted' }, `Day ${view.day}. Cash ${usd(view.cash)}.`),
+      h('div', { class: 'reviewtitle' },
+        h('h1', {}, title),
+        h('span', { class: 'muted' }, `Day ${view.day}. Cash ${usd(view.cash)}.`)),
       tabBar,
-      h('button', { type: 'button', class: 'primary', id: 'continue', title: 'Resume the clock (Enter)', onclick: onContinue }, 'Continue', h('kbd', {}, 'Enter'))),
+      h('div', { class: 'reviewacts' },
+        h('button', { type: 'button', class: 'close hidefloor', title: 'Hide the review and look at the floor. The clock stays stopped.', 'aria-label': 'Hide the review and show the floor', onclick: onHide }, 'Floor'),
+        h('button', { type: 'button', class: 'primary', id: 'continue', title: 'Resume the clock (Enter)', onclick: onContinue }, 'Continue', h('kbd', {}, 'Enter')))),
     h('div', { class: 'reviewbody' }, body));
 }
 
@@ -57,7 +68,7 @@ function summary(view: ShopView): HTMLElement {
           : 'No events.')),
     h('section', { class: 'col' },
       h('h2', {}, view.tick === 0 ? 'Stations' : 'Stations last week'),
-      h('table', { class: 'tbl' },
+      stacked(h('table', { class: 'tbl stack' },
         h('thead', {}, h('tr', {}, h('th', {}, 'Station'), h('th', { class: 'num' }, 'Crew'), h('th', { class: 'num' }, 'Hours a week'), h('th', { class: 'num', title: 'Share of last week\u2019s available hours spent working' }, 'Busy last week'), h('th', { class: 'num' }, 'Queue now'), h('th', { class: 'num' }, 'Weeks of work'))),
         h('tbody', {}, view.stations.map(st => {
           const l = view.loads.find(x => x.station === st.id);
@@ -70,7 +81,7 @@ function summary(view: ShopView): HTMLElement {
             h('td', { class: 'num' }, pct(l?.utilization ?? 0)),
             h('td', { class: 'num' }, `${num(l?.queueHours ?? 0)} h`),
             h('td', { class: `num${weeks > 1 ? ' over' : ''}` }, num(weeks, 2)));
-        }))),
+        })))),
       h('h2', {}, last > 0 ? `Cash in week ${last}` : 'Cash'),
       h('table', { class: 'tbl narrow' },
         h('tbody', {},
@@ -97,11 +108,11 @@ function quoteDesk(view: ShopView, rs: ReviewState, submit: Submit, rerender: ()
     h('span', { class: 'small muted' }, `needed day ${o.needDay}, closes end of week ${o.expiresTurn}`));
   }) : h('p', { class: 'muted' }, 'No open offers this week.'));
 
-  if (!offer) return h('div', { class: 'quote' }, list, h('div', {}), h('div', { class: 'span' }, cashTimeline(view, 1090, 200)));
+  if (!offer) return h('div', { class: 'quote' }, list, h('div', {}), h('div', { class: 'span' }, cashTimeline(view, chartWidth(), 200)));
   const est = estimateQuote(view, offer.family, offer.quantity);
   if (!est) return h('div', { class: 'quote' }, list);
 
-  const table = h('table', { class: 'tbl buildup' },
+  const table = stacked(h('table', { class: 'tbl buildup stack' },
     h('thead', {}, h('tr', {},
       h('th', {}, 'Step'), h('th', {}, 'Station'), h('th', { class: 'num', title: 'Expected parts reaching this step after earlier scrap' }, 'Parts in'),
       h('th', { class: 'num' }, 'Hours'), h('th', { class: 'num', title: 'Weekly cost divided by weekly hours' }, '$ per h'), h('th', { class: 'num' }, 'Cost'),
@@ -121,7 +132,7 @@ function quoteDesk(view: ShopView, rs: ReviewState, submit: Submit, rerender: ()
       h('tr', {}, h('td', { colspan: 5 }, `Material: ${est.startQty} parts started for ${est.quantity} good (expected yield ${pct(est.yieldShare)}) at ${usd(est.family.materialCostPerPart)}`), h('td', { class: 'num' }, usd(est.materialCost)), h('td', { colspan: 3 })),
       h('tr', { class: 'total' }, h('td', { colspan: 5 }, 'Total cost'), h('td', { class: 'num' }, usd(est.totalCost)),
         h('td', { colspan: 3, class: 'num' }, `${usd(est.costPerGoodPart)} per good part`)),
-      h('tr', {}, h('td', { colspan: 9 }, `Estimated ship day if released today: day ${est.shipDay} (needed day ${offer.needDay}). Waits use today\u2019s queues.`))));
+      h('tr', {}, h('td', { colspan: 9 }, `Estimated ship day if released today: day ${est.shipDay} (needed day ${offer.needDay}). Waits use today\u2019s queues.`)))));
 
   const result = h('div', { class: 'result' });
   const priceIn = h('input', { type: 'number', min: 0, step: 1, value: rs.price, id: 'qprice', 'aria-label': 'Price per part in dollars' });
@@ -144,7 +155,7 @@ function quoteDesk(view: ShopView, rs: ReviewState, submit: Submit, rerender: ()
       result.append(h('p', {}, `Promise day ${promise}: ${dayDiff(vsNeed)} the need date, ${dayDiff(vsShip)} the estimated ship day.`));
     }
     const overlay = ok ? { label: 'This job if won', outNow: est.materialCost, inAmount: price * offer.quantity, inDay: promise + 30 } : undefined;
-    timelineBox.replaceChildren(cashTimeline(view, 1090, 200, overlay));
+    timelineBox.replaceChildren(cashTimeline(view, chartWidth(), 200, overlay));
   };
   priceIn.addEventListener('input', refresh);
   promiseIn.addEventListener('input', refresh);
@@ -183,7 +194,7 @@ function upgrades(view: ShopView, submit: Submit): HTMLElement {
   return h('div', { class: 'cols' },
     h('section', { class: 'col' },
       h('h2', {}, 'Buy a station'),
-      h('table', { class: 'tbl' },
+      stacked(h('table', { class: 'tbl stack' },
         h('thead', {}, h('tr', {}, h('th', {}, 'Station'), h('th', { class: 'num' }, 'Price now'), h('th', { class: 'num' }, 'Each week'), h('th', { class: 'num' }, 'Hours a week'), h('th', {}))),
         h('tbody', {}, buyable.map(st => {
           const price = st.purchasePrice ?? 0;
@@ -193,10 +204,10 @@ function upgrades(view: ShopView, submit: Submit): HTMLElement {
             h('td', { class: 'num' }, usd(st.costPerTurn)),
             h('td', { class: 'num' }, st.needsOperator ? `${st.hoursPerTurn} h per person` : `${st.hoursPerTurn} h`),
             h('td', {}, h('button', { type: 'button', class: 'mini wide', disabled: price > view.cash, onclick: () => submit({ type: 'buy-station', station: st }) }, 'Buy')));
-        })))),
+        }))))),
     h('section', { class: 'col' },
       h('h2', {}, 'Hire a person for a station'),
-      h('table', { class: 'tbl' },
+      stacked(h('table', { class: 'tbl stack' },
         h('thead', {}, h('tr', {}, h('th', {}, 'Station'), h('th', { class: 'num' }, 'Crew now'), h('th', { class: 'num' }, 'Hours a week now'), h('th', { class: 'num' }, 'With one more'), h('th', {}))),
         h('tbody', {}, view.stations.filter(st => st.needsOperator).map(st => {
           const crew = view.crew[st.id] ?? 0;
@@ -206,6 +217,6 @@ function upgrades(view: ShopView, submit: Submit): HTMLElement {
             h('td', { class: 'num' }, `${weeklyHours(view, st)} h`),
             h('td', { class: 'num' }, `${st.hoursPerTurn * (crew + 1)} h`),
             h('td', {}, h('button', { type: 'button', class: 'mini wide', 'aria-label': `Hire a person for ${st.name}`, onclick: () => submit({ type: 'hire-operator', station: st.id }) }, 'Hire')));
-        }))),
+        })))),
       h('p', { class: 'small muted' }, `Cash now ${usd(view.cash)}. Each person adds the station\u2019s base hours on one shift.`)));
 }
