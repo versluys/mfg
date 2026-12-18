@@ -1,22 +1,21 @@
 // The clock and the moves: create a game, apply moves, run the clock hour by hour. Owned by the Sim agent.
-import type { Lot } from '../shared/game';
-import { computeLoads, crewFactor, findBottleneck, queuedLots, routeLot, stationHoursAt, workStation, round } from './flow';
 import {
   MOVES_ANY_TIME,
   MOVES_IN_REVIEW,
-  MoveError,
   TICKS_PER_WEEK,
   type ClockPhase,
-  type SimMove,
-  type SimState,
-  type SimStation,
+  type Lot,
+  type ShopMove,
   type StartingShop,
+  type Station,
   type Tick,
-} from './types';
+} from '../shared/game';
+import { computeLoads, crewFactor, findBottleneck, queuedLots, routeLot, stationHoursAt, workStation, round } from './flow';
+import { MoveError, type SimState } from './types';
 
 const clone = <T>(x: T): T => structuredClone(x);
 
-/** Week number, starting at 1, for a tick. Mirrors contract PR #15. */
+/** Week number, starting at 1, for a tick. */
 export const weekOf = (tick: Tick): number => Math.floor(tick / TICKS_PER_WEEK) + 1;
 export const dayOf = (tick: Tick): number => Math.floor(tick / 24);
 
@@ -40,7 +39,7 @@ function validate(start: StartingShop): void {
  * A new game at tick 0 (Monday 00:00 of week 1), paused in week review so the player can release
  * work and buy before the clock starts.
  */
-export function createShop(start: StartingShop, seed: number): SimState {
+export function createGame(start: StartingShop, seed: number): SimState {
   validate(start);
   const stations = clone(start.stations);
   return {
@@ -52,13 +51,13 @@ export function createShop(start: StartingShop, seed: number): SimState {
     cash: start.cash,
     stations,
     crew: Object.fromEntries(stations.filter(s => s.needsOperator).map(s => [s.id, start.crew[s.id] ?? 0])),
-    overheadPerTurn: start.overheadPerTurn ?? 0,
+    overheadPerTurn: start.overheadPerTurn,
     families: clone(start.families),
-    offers: clone(start.offers ?? []),
-    jobs: clone(start.jobs ?? []),
+    offers: clone(start.offers),
+    jobs: clone(start.jobs),
     lots: [],
     inspectionSampling: Object.fromEntries(stations.filter(s => s.kind === 'inspection').map(s => [s.id, 1])),
-    customers: clone(start.customers ?? []),
+    customers: clone(start.customers),
     ledger: [],
     receivables: [],
     hiddenDefects: {},
@@ -81,7 +80,7 @@ export function createShop(start: StartingShop, seed: number): SimState {
 }
 
 /** The phase a move is accepted in. */
-export function movePhase(move: SimMove): 'any' | ClockPhase {
+export function movePhase(move: ShopMove): 'any' | ClockPhase {
   if ((MOVES_ANY_TIME as readonly string[]).includes(move.type)) return 'any';
   if ((MOVES_IN_REVIEW as readonly string[]).includes(move.type)) return 'week-review';
   throw new MoveError(`Unknown move ${(move as { type: string }).type}`);
@@ -91,7 +90,7 @@ export function movePhase(move: SimMove): 'any' | ClockPhase {
  * Apply one move at the current tick and log it. Returns a new state; the input is not changed.
  * Throws MoveError, with the reason in plain words, if the move is not legal now.
  */
-export function applyMove(state: SimState, move: SimMove): SimState {
+export function applyMove(state: SimState, move: ShopMove): SimState {
   const need = movePhase(move);
   if (need === 'week-review' && state.phase !== 'week-review') {
     throw new MoveError(`"${move.type}" is only allowed in the week review; the clock is running.`);
@@ -168,7 +167,7 @@ function reorder(s: SimState, stationId: string, order: string[]): void {
   });
 }
 
-function buyStation(s: SimState, proto: SimStation): void {
+function buyStation(s: SimState, proto: Station): void {
   if (!proto.process) throw new MoveError('A station needs a process.');
   const station = clone(proto);
   let id = station.id;
@@ -265,6 +264,9 @@ export function runToReview(state: SimState): SimState {
   return step(state, TICKS_PER_WEEK);
 }
 
+/** Old name for createGame, kept so existing callers do not break. */
+export const createShop = createGame;
+
 /**
  * Rebuild a game from its start, seed and move log, then run the clock to `untilTick`. Gives the same
  * state as the original game whatever speed the clock ran at.
@@ -272,10 +274,10 @@ export function runToReview(state: SimState): SimState {
 export function replay(
   start: StartingShop,
   seed: number,
-  moveLog: { tick: Tick; move: SimMove }[],
+  moveLog: { tick: Tick; move: ShopMove }[],
   untilTick?: Tick,
 ): SimState {
-  let s = createShop(start, seed);
+  let s = createGame(start, seed);
   const runTo = (t: Tick): void => {
     while (s.tick < t) {
       if (s.phase !== 'running') throw new Error(`Replay log is paused at tick ${s.tick} but the next move is at ${t}.`);

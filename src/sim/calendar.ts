@@ -2,8 +2,7 @@
 //
 // Design 5.6, assumption 1: the printer runs unattended around the clock while every post-processing
 // step runs on one day shift. This file is where that ratio becomes time.
-import type { Station } from '../shared/game';
-import { TICKS_PER_WEEK, type Tick } from './types';
+import { TICKS_PER_WEEK, type Station, type Tick } from '../shared/game';
 
 /** Hour of day the shift starts (08:00). Calendar rule, not a tuning value. */
 export const SHIFT_START_HOUR = 8;
