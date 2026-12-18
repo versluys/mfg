@@ -76,7 +76,10 @@ describe('Option A data', () => {
     for (const id of Object.keys(optionAWages)) expect(shop.crew[id]).toBeGreaterThan(0);
     for (const id of Object.keys(optionASettings.inspectionSampling))
       expect(shop.stations.find((s) => s.id === id)?.kind).toBe('inspection');
-    for (const f of shop.families) expect(optionAPlates[f.id]).toBeDefined();
+    for (const f of shop.families) {
+      expect(optionAPlates[f.id]).toBeDefined();
+      expect(f.partsPerPlate, `${f.id}: contract partsPerPlate`).toBe(optionAPlates[f.id]!.partsPerPlate);
+    }
     for (const p of profiles) {
       expect(shop.families.some((f) => f.id === p.family)).toBe(true);
       expect(shop.customers.some((c) => c.id === p.customer)).toBe(true);
@@ -130,6 +133,7 @@ describe('Option A data', () => {
       const offer = optionAOpeningOffers.find((o) => o.id === j.offer);
       expect(offer, `${j.id}: no offer ${j.offer}`).toBeDefined();
       expect(offer!.needDay).toBe(j.promiseDay);
+      expect(j.needDay, `${j.id}: needDay on the job`).toBe(offer!.needDay);
       expect(offer!.family).toBe(j.family);
       expect(offer!.quantity).toBe(j.quantity);
       expect(shop.offers.some((o) => o.id === j.offer), 'opening offers stay off the board').toBe(false);
