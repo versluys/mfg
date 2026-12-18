@@ -7,6 +7,7 @@ import type { StartingShop } from '../shared/game';
 import {
   optionA,
   optionACustomerProfiles,
+  optionAHireOptions,
   optionAOpeningOffers,
   optionAPlates,
   optionASettings,
@@ -102,6 +103,33 @@ describe('Option A data', () => {
     const u = utilization(stationHours(Object.fromEntries(shop.families.map((f) => [f.id, each]))));
     for (const s of shop.stations.filter((s) => s.needsOperator)) expect(u[s.id]).toBeGreaterThan(1);
     expect(u.furnace).toBeLessThan(1);
+  });
+
+  it('shifts (Eric, Dec 18): every people station has room for at least one, and the starting crew fits the day shift', () => {
+    for (const st of shop.stations) {
+      if (!st.needsOperator) {
+        expect(st.peoplePerShift, `${st.id} needs no operator`).toBeUndefined();
+        continue;
+      }
+      expect(st.peoplePerShift, `${st.id} people per shift`).toBeGreaterThanOrEqual(1);
+      expect(Number.isInteger(st.peoplePerShift)).toBe(true);
+      expect(shop.crew[st.id] ?? 0, `${st.id} starting crew`).toBeLessThanOrEqual(st.peoplePerShift!);
+    }
+    const room = Object.fromEntries(shop.stations.filter((s) => s.needsOperator).map((s) => [s.id, s.peoplePerShift]));
+    expect(room).toEqual({ bench: 2, mill: 1, inspection: 1 });
+  });
+
+  it('second shift pays 20% more and overtime one and a half times (Eric, Dec 18; FLSA floor)', () => {
+    expect(optionASettings.secondShiftPremium).toBe(0.2);
+    expect(optionASettings.overtimeRate).toBe(1.5);
+    // A second-shift machinist: $2,040 a week. Their Saturday: $612.
+    const machinist = optionAHireOptions.find((o) => o.station === 'mill')!.wagePerTurn;
+    const second = machinist * (1 + optionASettings.secondShiftPremium);
+    expect(second).toBeCloseTo(2_040, 6);
+    expect((second / 5) * optionASettings.overtimeRate).toBeCloseTo(612, 6);
+    // Per hour a second-shift hire is cheaper than overtime; overtime is for work that will not last.
+    const mill = shop.stations.find((s) => s.id === 'mill')!;
+    expect(second / mill.hoursPerTurn).toBeLessThan((machinist / mill.hoursPerTurn) * optionASettings.overtimeRate);
   });
 
   it('opening book clears fixed costs and material, but the cash cushion is thin before net-30 receipts', () => {
