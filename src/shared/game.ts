@@ -169,6 +169,10 @@ export interface StationLoad {
   station: StationId;
   /** Hours of work waiting in the queue. */
   queueHours: number;
+  /** Hours waiting now plus work released lots will bring back to this station later (for example a plate
+   *  that returns to the bench for sawing and support removal after the furnace). The bottleneck is ranked
+   *  on this divided by weekly capacity. Optional until the sim fills it. */
+  forwardHours?: number;
   /** Hours worked last turn divided by hours available, 0 to 1. */
   utilization: number;
 }
