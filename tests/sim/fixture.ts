@@ -132,4 +132,43 @@ export const cashRules = (profiles: CustomerProfile[] = []): ScenarioRules => ({
   hireOptions: [{ role: 'Technician', station: 'bench', wagePerTurn: 1_000 }],
   customerProfiles: profiles,
   paymentTermsDays: 30,
+  secondShiftPremium: 0.2,
+  overtimeRate: 1.5,
+});
+
+/**
+ * A two-station shop for the shift rules (issue #54): a bench with room for two people at once and a
+ * mill with room for one, each 40 h a week per person. Blocks are 1 h a part at the mill; brackets
+ * are 1 h a part at the bench. No material cost, so the ledger shows only people and overtime.
+ */
+export function shiftShop(jobs: { family: 'block' | 'bracket'; quantity: number }[] = []): StartingShop {
+  return {
+    cash: 50_000,
+    stations: [
+      station({ id: 'bench', name: 'Bench', process: 'bench', kind: 'bench', peoplePerShift: 2 }),
+      station({ id: 'mill', name: 'Mill', process: 'mill', peoplePerShift: 1 }),
+    ],
+    crew: { bench: 1, mill: 1 },
+    overheadPerTurn: 0,
+    families: [
+      { id: 'block', name: 'Block', materialCostPerPart: 0, route: [stepAt('mill', 1)] },
+      { id: 'bracket', name: 'Bracket', materialCostPerPart: 0, route: [stepAt('bench', 1)] },
+    ],
+    customers: [],
+    offers: [],
+    jobs: jobs.map((j, i) => wonJob(`S${i + 1}`, j.family, j.quantity)),
+  };
+}
+
+/** Wages for shiftShop: a technician at $1,500 and a machinist at $1,700, second shift 20% more, overtime at 1.5. */
+export const shiftRules = (): ScenarioRules => ({
+  wages: { bench: 1_500, mill: 1_700 },
+  hireOptions: [
+    { role: 'Technician', station: 'bench', wagePerTurn: 1_500 },
+    { role: 'Machinist', station: 'mill', wagePerTurn: 1_700 },
+  ],
+  customerProfiles: [],
+  paymentTermsDays: 30,
+  secondShiftPremium: 0.2,
+  overtimeRate: 1.5,
 });

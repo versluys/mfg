@@ -6,6 +6,7 @@ export { createGame, createShop, applyMove, step, runToReview, replay, movePhase
 export { buildView } from './view';
 export { computeLoads, findBottleneck, forwardHours, queueHours, weeklyCapacity, crewFactor, isChangeover } from './flow';
 export { hoursAvailable, inLoadWindow, runsAroundTheClock, SHIFT_START_HOUR, SHIFT_DAYS, SHIFT_HOURS } from './calendar';
+export { canLoadAt, crewHoursAt, isCrewed, maxCrew, personHours, shiftCrew, staffedAt, stationHoursFor, MAX_SHIFTS, SECOND_SHIFT_START_HOUR, type Roster } from './calendar';
 export { hashState, stableStringify } from './hash';
 export { deliveryScore, SCORE_WINDOW } from './cash';
 export { rulesFor, noRules, NET_DAYS } from './scenario';

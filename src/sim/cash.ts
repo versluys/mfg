@@ -1,7 +1,8 @@
 // Cash and customers: shipping, net-30 receipts, wages, scripted offers, quoting and the delivery
 // record (design 4, truth 7; issue #6). Owned by the Sim agent. Rules are in docs/sim-spec.md 8 and 8a.
-import { TICKS_PER_WEEK, type CustomerId, type Day, type FamilyId, type Job, type JobId, type JobOffer, type Station, type Usd } from '../shared/game';
+import { TICKS_PER_WEEK, type CustomerId, type Day, type FamilyId, type Job, type JobId, type JobOffer, type OvertimeDays, type Station, type StationLabor, type Tick, type Usd } from '../shared/game';
 import type { CustomerProfile } from '../data/types';
+import { isCrewed, maxCrew, personHours, shiftCrew, SHIFT_DAYS } from './calendar';
 import { familyOfLot, round } from './flow';
 import { nextRandom } from './rng';
 import { MoveError, type SimState } from './types';
@@ -39,12 +40,30 @@ export function hireWage(s: SimState, st: Station): Usd {
   return opt.wagePerTurn;
 }
 
+/** The shift the next person hired for a station would work, or null when both shifts are full. */
+export function nextShift(s: SimState, st: Station): 'day' | 'second' | null {
+  const crew = s.crew[st.id] ?? 0;
+  if (crew >= maxCrew(st)) return null;
+  return st.peoplePerShift === undefined || crew < st.peoplePerShift ? 'day' : 'second';
+}
+
+/** A wage on a shift: the day wage, or the day wage plus the scenario's premium on the second shift. */
+export function shiftWage(s: SimState, dayWage: Usd, shift: 'day' | 'second'): Usd {
+  return shift === 'second' ? round(dayWage * (1 + s.office.rules.secondShiftPremium)) : dayWage;
+}
+
 /**
- * Put one more person on a station's payroll. Their first week is paid now (ledger kind 'hire'), so
- * hiring costs cash at once; from the next week on they are paid with everyone else at the week's end.
+ * Put one more person on a station's payroll, on the shift that has room (call before the crew count
+ * goes up). Their first week is paid now (ledger kind 'hire'), so hiring costs cash at once; from the
+ * next week on they are paid with everyone else at the week's end.
  */
 export function addHire(s: SimState, st: Station): Usd {
-  const wage = hireWage(s, st);
+  const shift = nextShift(s, st);
+  if (shift === null) {
+    const room = st.peoplePerShift ?? 0;
+    throw new MoveError(`${st.name} has ${room} ${room === 1 ? 'person' : 'people'} on each of its two shifts. There is no room for another.`);
+  }
+  const wage = shiftWage(s, hireWage(s, st), shift);
   (s.office.payroll[st.id] ??= []).push({ wage, paidThrough: s.turn });
   if (wage > 0) {
     s.cash -= wage;
@@ -66,6 +85,91 @@ export function payWages(s: SimState, week: number): Usd {
     total += sum;
   }
   return total;
+}
+
+// ---------- Overtime (Eric, Dec 18; design 4; issue #54) ----------
+
+/**
+ * Switch a station's weekend overtime: 0 none, 1 Saturday, 2 Saturday and Sunday. The station's
+ * weekday crew works their own shift hours on those days.
+ */
+export function setOvertime(s: SimState, st: Station, days: OvertimeDays): void {
+  if (days !== 0 && days !== 1 && days !== 2) throw new MoveError('Overtime is 0 (none), 1 (Saturday) or 2 (Saturday and Sunday).');
+  if (!isCrewed(st)) throw new MoveError(`${st.name} needs nobody to run it, so it has no overtime.`);
+  if (days > 0 && (s.crew[st.id] ?? 0) <= 0) throw new MoveError(`Nobody works ${st.name}, so nobody can work overtime there.`);
+  const before = s.overtime[st.id] ?? 0;
+  if (days === 0) delete s.overtime[st.id];
+  else s.overtime[st.id] = days;
+  if (before === days) return;
+  const what = days === 0 ? 'off' : days === 1 ? 'on for Saturday' : 'on for Saturday and Sunday';
+  s.flow.events.push(`Overtime at ${st.name} ${what}.` + (days > 0 ? ` One day costs ${money(overtimePerDay(s, st))}.` : ''));
+}
+
+/** What one weekend day of overtime costs for a station's whole crew: a day's pay each, at the overtime rate. */
+export function overtimePerDay(s: SimState, st: Station): Usd {
+  const split = shiftCrew(st, s.crew[st.id] ?? 0);
+  const working = (s.office.payroll[st.id] ?? []).slice(0, split.day + split.second);
+  return round(working.reduce((n, p) => n + p.wage, 0) / SHIFT_DAYS * s.office.rules.overtimeRate);
+}
+
+/**
+ * Earn the overtime pay for one weekend hour (call once per station per tick, before the clock moves
+ * on). Each person in on overtime is paid for the hours of their shift that fall in this hour, at
+ * the overtime rate times their own hourly rate (their weekly wage over the station's base hours).
+ * People are paid for being in, whether or not work was waiting. Nothing is earned on a weekday.
+ */
+export function accrueOvertime(s: SimState, st: Station, tick: Tick): void {
+  const days = s.overtime[st.id] ?? 0;
+  if (days === 0 || !isCrewed(st) || st.hoursPerTurn <= 0) return;
+  const hourOfWeek = ((tick % TICKS_PER_WEEK) + TICKS_PER_WEEK) % TICKS_PER_WEEK;
+  if (Math.floor(hourOfWeek / 24) < SHIFT_DAYS) return;
+  const each = personHours(st, days, tick);
+  if (each.day <= 0 && each.second <= 0) return;
+  const split = shiftCrew(st, s.crew[st.id] ?? 0);
+  const people = s.office.payroll[st.id] ?? [];
+  let due = 0;
+  people.forEach((p, i) => {
+    const hours = i < split.day ? each.day : i < split.day + split.second ? each.second : 0;
+    due += hours * (p.wage / st.hoursPerTurn) * s.office.rules.overtimeRate;
+  });
+  if (due > 0) s.office.overtimeDue[st.id] = (s.office.overtimeDue[st.id] ?? 0) + due;
+}
+
+/** Pay the overtime earned in the week that just ended, one 'labor' entry per station. Returns the total. */
+export function payOvertime(s: SimState, week: number): Usd {
+  let total = 0;
+  for (const st of s.stations) {
+    const due = round(s.office.overtimeDue[st.id] ?? 0);
+    if (due <= 0) continue;
+    s.cash -= due;
+    s.ledger.push({ turn: week, kind: 'labor', amount: -due, note: `Overtime, ${st.name}` });
+    total += due;
+  }
+  s.office.overtimeDue = {};
+  return total;
+}
+
+/** Who works each crewed station on which shift and what they cost, for the player's view. */
+export function stationLabor(s: SimState): StationLabor[] {
+  return s.stations.filter(isCrewed).map(st => {
+    const split = shiftCrew(st, s.crew[st.id] ?? 0);
+    const line: StationLabor = {
+      station: st.id,
+      dayShift: split.day,
+      secondShift: split.second,
+      wagesPerTurn: round((s.office.payroll[st.id] ?? []).reduce((n, p) => n + p.wage, 0)),
+      overtimePerDay: overtimePerDay(s, st),
+    };
+    const shift = nextShift(s, st);
+    if (shift !== null) {
+      try {
+        line.nextHire = { shift, wagePerTurn: shiftWage(s, hireWage(s, st), shift) };
+      } catch {
+        // The scenario has nobody to hire for this station, so the view offers no next hire.
+      }
+    }
+    return line;
+  });
 }
 
 // ---------- Shipping and receipts ----------

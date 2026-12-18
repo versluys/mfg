@@ -12,8 +12,8 @@ import type { ScenarioRules } from './types';
 /** Net-30: customers pay 30 days after delivery (design 4 and 7). Used when a scenario states no terms. */
 export const NET_DAYS = 30;
 
-/** A shop with no scenario data: nobody is paid a wage and no customer posts offers. */
-export const noRules = (): ScenarioRules => ({ wages: {}, hireOptions: [], customerProfiles: [], paymentTermsDays: NET_DAYS });
+/** A shop with no scenario data: nobody is paid a wage, so the shift premium and overtime rate price nothing, and no customer posts offers. */
+export const noRules = (): ScenarioRules => ({ wages: {}, hireOptions: [], customerProfiles: [], paymentTermsDays: NET_DAYS, secondShiftPremium: 0, overtimeRate: 1 });
 
 export function rulesFor(start: StartingShop): ScenarioRules {
   if (start === optionA) {
@@ -22,6 +22,8 @@ export function rulesFor(start: StartingShop): ScenarioRules {
       hireOptions: optionAHireOptions,
       customerProfiles: optionACustomerProfiles,
       paymentTermsDays: optionASettings.paymentTermsDays,
+      secondShiftPremium: optionASettings.secondShiftPremium,
+      overtimeRate: optionASettings.overtimeRate,
     };
   }
   return noRules();

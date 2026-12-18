@@ -10,7 +10,8 @@ import {
   type Station,
   type Tick,
 } from '../shared/game';
-import { addHire, collectReceipts, money, payWages, quote, refreshOffers, shipFinishedJobs } from './cash';
+import { accrueOvertime, addHire, collectReceipts, money, payOvertime, payWages, quote, refreshOffers, setOvertime, shipFinishedJobs } from './cash';
+import { shiftCrew } from './calendar';
 import { computeLoads, crewFactor, findBottleneck, forwardHours, queuedLots, routeLot, stationHoursAt, workStation, round } from './flow';
 import { rulesFor } from './scenario';
 import { MoveError, type ScenarioRules, type SimState } from './types';
@@ -64,6 +65,7 @@ export function createGame(start: StartingShop, seed: number, rules: ScenarioRul
     lots: [],
     inspectionSampling: Object.fromEntries(stations.filter(s => s.kind === 'inspection').map(s => [s.id, 1])),
     customers: clone(start.customers),
+    overtime: {},
     ledger: [],
     receivables: [],
     hiddenDefects: {},
@@ -85,7 +87,13 @@ export function createGame(start: StartingShop, seed: number, rules: ScenarioRul
     office: {
       rules: clone(rules),
       // The starting crew is paid from the first week's end; nobody is paid in advance.
-      payroll: Object.fromEntries(Object.entries(crew).map(([id, n]) => [id, Array.from({ length: n }, () => ({ wage: rules.wages[id] ?? 0, paidThrough: 0 }))])),
+      // Anyone in a starting crew beyond the station's room by day is on the second shift, at its premium.
+      payroll: Object.fromEntries(Object.entries(crew).map(([id, n]) => {
+        const room = stations.find(x => x.id === id)?.peoplePerShift ?? Infinity;
+        const wage = rules.wages[id] ?? 0;
+        return [id, Array.from({ length: n }, (_, i) => ({ wage: i < room ? wage : wage * (1 + rules.secondShiftPremium), paidThrough: 0 }))];
+      })),
+      overtimeDue: {},
       deliveries: {},
       startScore: Object.fromEntries(start.customers.map(c => [c.id, c.deliveryScore])),
       nextOffer: 0,
@@ -134,12 +142,21 @@ export function applyMove(state: SimState, move: ShopMove): SimState {
       if (!st) throw new MoveError(`No station ${move.station}.`);
       if (st.cycleHours !== undefined) throw new MoveError(`${st.name} runs its cycles in clock time once loaded; another person adds no hours there.`);
       if (!st.needsOperator) throw new MoveError(`${st.name} runs unattended; another person adds no hours there.`);
-      s.crew[st.id] = (s.crew[st.id] ?? 0) + 1;
+      // Refused, with nothing changed, when both shifts are full (issue #54).
       const wage = addHire(s, st);
+      s.crew[st.id] = (s.crew[st.id] ?? 0) + 1;
+      const split = shiftCrew(st, s.crew[st.id]!);
+      const onSecond = st.peoplePerShift !== undefined && s.crew[st.id]! > st.peoplePerShift;
       s.flow.events.push(
-        `Hired a person for ${st.name}: crew of ${s.crew[st.id]}, ${s.crew[st.id]! * st.hoursPerTurn} h a week.` +
-          (wage > 0 ? ` ${money(wage)} a week; this week's wage is paid now.` : ''),
+        `Hired a person for ${st.name}${onSecond ? ', second shift (weekdays from 16:00)' : ''}: crew of ${s.crew[st.id]}, ${(split.day + split.second) * st.hoursPerTurn} h a week.` +
+          (wage > 0 ? ` ${money(wage)} a week${onSecond && s.office.rules.secondShiftPremium > 0 ? `, the day wage plus ${Math.round(s.office.rules.secondShiftPremium * 100)}%` : ''}; this week's wage is paid now.` : ''),
       );
+      break;
+    }
+    case 'set-overtime': {
+      const st = s.stations.find(x => x.id === move.station);
+      if (!st) throw new MoveError(`No station ${move.station}.`);
+      setOvertime(s, st, move.days);
       break;
     }
     case 'quote':
@@ -245,6 +262,7 @@ function tickOnce(s: SimState): void {
   const done: Lot[] = [];
   for (const st of s.stations) {
     const avail = stationHoursAt(s, st, s.tick);
+    accrueOvertime(s, st, s.tick);
     s.flow.weekAvailable[st.id] = (s.flow.weekAvailable[st.id] ?? 0) + avail;
     if (avail <= 0) continue;
     const worked = workStation(s, st, avail, done);
@@ -277,6 +295,7 @@ function endWeek(s: SimState): void {
     s.ledger.push({ turn: week, kind: 'station', amount: -s.overheadPerTurn, note: 'Overhead' });
   }
   const wages = payWages(s, week);
+  const overtime = payOvertime(s, week);
   s.flow.lastWorked = Object.fromEntries(s.stations.map(st => [st.id, round(s.flow.weekWorked[st.id] ?? 0)]));
   s.flow.lastAvailable = Object.fromEntries(s.stations.map(st => [st.id, round(s.flow.weekAvailable[st.id] ?? 0)]));
   s.flow.weekWorked = {};
@@ -295,6 +314,7 @@ function endWeek(s: SimState): void {
   }
   if (fixed + s.overheadPerTurn > 0) s.flow.events.push(`Week ${week}: fixed costs $${fixed + s.overheadPerTurn} (stations $${fixed}, overhead $${s.overheadPerTurn}).`);
   if (wages > 0) s.flow.events.push(`Week ${week}: wages ${money(wages)}.`);
+  if (overtime > 0) s.flow.events.push(`Week ${week}: overtime ${money(overtime)}.`);
   const owed = s.receivables.reduce((n, r) => n + r.amount, 0);
   s.flow.events.push(`Week ${week}: cash ${money(s.cash)} at the week's end` + (owed > 0 ? `, ${money(owed)} owed to the shop by customers.` : '.'));
   const b = findBottleneck(s);
