@@ -7,13 +7,20 @@ describe('stand-in stepper', () => {
     const v = fakeSource.view();
     expect(v.phase).toBe('week-review');
     expect(v.bottleneck).toBe('bench');
+    expect(v.turn).toBe(5);
     const start = v.tick;
     fakeSource.submit({ type: 'end-turn' });
     fakeSource.step(1000);
     const w = fakeSource.view();
     expect(w.tick).toBe(start + 168);
     expect(w.phase).toBe('week-review');
-    expect(w.turn).toBe(5);
+    expect(w.turn).toBe(6);
     expect(w.lastTurnEvents.length).toBeGreaterThan(0);
+    expect(w.ledger.some(e => e.turn === 5)).toBe(true);
+  });
+
+  it('a hire at a station adds that station\u2019s base hours', () => {
+    fakeSource.submit({ type: 'hire-operator', station: 'bench' });
+    expect(fakeSource.view().crew.bench).toBe(2);
   });
 });

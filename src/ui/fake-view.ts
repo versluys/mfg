@@ -7,11 +7,12 @@
 // that doc, not a measured figure. None of the logic below is a game rule: there are no defects, every
 // quote is won, and stations work in a fixed hourly pattern. The real sim decides all of this.
 import type {
-  Job, JobOffer, LedgerEntry, Lot, PartFamily, Receivable, ShopMove, Station, StationLoad,
+  Job, JobOffer, LedgerEntry, Lot, PartFamily, Receivable, ShopMove, ShopView, Station, StationLoad,
 } from '../shared/game';
-import type { LiveView } from './source';
+import { TICKS_PER_WEEK } from '../shared/game';
+import { weeklyHours } from './quote-math';
 
-const HOURS_PER_WEEK = 168;
+const HOURS_PER_WEEK = TICKS_PER_WEEK;
 
 const stations: Station[] = [
   { id: 'printer', name: 'LPBF printer', kind: 'machine', process: 'print', hoursPerTurn: 140, setupHours: 3, batchSize: 1, needsOperator: false, costPerTurn: 2800, purchasePrice: 25000 },
@@ -50,7 +51,7 @@ const OFFER_TABLE: Omit<JobOffer, 'id' | 'needDay' | 'expiresTurn' | 'maxPricePe
 ];
 
 interface FakeState {
-  view: LiveView;
+  view: ShopView;
   progress: Record<string, number>;
   worked: Record<string, number>;
   /** Shift hours already used this week, per operator station. */
@@ -59,13 +60,14 @@ interface FakeState {
   cashAtWeekStart: number;
   weekNotes: string[];
   nextId: number;
+  hired: number;
 }
 
-function familyOf(v: LiveView, job: string): PartFamily | undefined {
+function familyOf(v: ShopView, job: string): PartFamily | undefined {
   return v.families.find(f => f.id === v.jobs.find(j => j.id === job)?.family);
 }
 
-function lotHours(v: LiveView, lot: Lot, st: Station): number {
+function lotHours(v: ShopView, lot: Lot, st: Station): number {
   const step = familyOf(v, lot.job)?.route[lot.step];
   if (!step) return 0;
   if (st.cycleHours !== undefined && st.batchSize > 1) return st.setupHours + Math.ceil(lot.quantity / st.batchSize) * st.cycleHours;
@@ -82,18 +84,19 @@ function computeLoads(s: FakeState): StationLoad[] {
   });
 }
 
-function bottleneckOf(v: LiveView): string | null {
+function bottleneckOf(v: ShopView): string | null {
   let best: string | null = null, ratio = 0;
   for (const l of v.loads) {
     const st = v.stations.find(x => x.id === l.station);
-    if (!st || st.hoursPerTurn <= 0) continue;
-    const r = l.queueHours / st.hoursPerTurn;
+    const cap = st ? weeklyHours(v, st) : 0;
+    if (!st || cap <= 0) continue;
+    const r = l.queueHours / cap;
     if (r > ratio) { ratio = r; best = st.id; }
   }
   return best;
 }
 
-function pickStation(v: LiveView, process: string): Station | undefined {
+function pickStation(v: ShopView, process: string): Station | undefined {
   const options = v.stations.filter(st => st.process === process);
   let best = options[0];
   for (const st of options) {
@@ -152,8 +155,8 @@ function endWeek(s: FakeState): void {
   for (const st of v.stations) {
     if (st.costPerTurn > 0) entries.push({ turn, kind: st.needsOperator && st.kind === 'bench' ? 'labor' : 'station', amount: -st.costPerTurn, note: st.name });
   }
-  entries.push({ turn, kind: 'station', amount: -1200, note: 'Rent and utilities' });
-  if (v.operators > 2) entries.push({ turn, kind: 'labor', amount: -1500 * (v.operators - 2), note: 'Hired operators' });
+  entries.push({ turn, kind: 'station', amount: -v.overheadPerTurn, note: 'Overhead: rent and utilities' });
+  if (s.hired > 0) entries.push({ turn, kind: 'labor', amount: -1500 * s.hired, note: 'Hired people' });
   const weekEndDay = Math.floor(v.tick / 24);
   const due = v.receivables.filter(r => r.dueDay <= weekEndDay);
   for (const r of due) {
@@ -168,14 +171,16 @@ function endWeek(s: FakeState): void {
 
   const loads = computeLoads(s).map(l => {
     const st = v.stations.find(x => x.id === l.station);
-    return { ...l, utilization: st && st.hoursPerTurn > 0 ? Math.min(1, (s.worked[l.station] ?? 0) / st.hoursPerTurn) : 0 };
+    const cap = st ? weeklyHours(v, st) : 0;
+    return { ...l, utilization: cap > 0 ? Math.min(1, (s.worked[l.station] ?? 0) / cap) : 0 };
   });
   v.loads = loads;
   const events: string[] = [];
   for (const st of v.stations) {
     const w = s.worked[st.id] ?? 0, q = loads.find(l => l.station === st.id)?.queueHours ?? 0;
     const q0 = s.queueAtWeekStart[st.id] ?? 0;
-    events.push(`${st.name} worked ${w} of ${st.hoursPerTurn} h (${Math.round((w / st.hoursPerTurn) * 100)}%). Queue ${q0.toFixed(1)} h at week start, ${q.toFixed(1)} h at week end.`);
+    const cap = weeklyHours(v, st);
+    events.push(`${st.name} worked ${w} of ${cap} h (${cap ? Math.round((w / cap) * 100) : 0}%). Queue ${q0.toFixed(1)} h at week start, ${q.toFixed(1)} h at week end.`);
   }
   events.push(...s.weekNotes);
   const out = entries.filter(e => e.amount < 0).reduce((a, e) => a + e.amount, 0);
@@ -206,9 +211,12 @@ function stepHour(s: FakeState): void {
     if (!works(s, st, v.tick)) continue;
     const head = v.lots.find(l => l.station === st.id);
     if (!head) continue;
-    s.worked[st.id] = (s.worked[st.id] ?? 0) + 1;
+    // Each person at an operator station adds an hour of work per shift hour; no crew, no work.
+    const people = st.needsOperator ? Math.max(0, v.crew[st.id] ?? 0) : 1;
+    if (people === 0) continue;
+    s.worked[st.id] = (s.worked[st.id] ?? 0) + people;
     if (st.needsOperator) s.shiftUsed[st.id] = (s.shiftUsed[st.id] ?? 0) + 1;
-    s.progress[head.id] = (s.progress[head.id] ?? 0) + 1;
+    s.progress[head.id] = (s.progress[head.id] ?? 0) + people;
     if ((s.progress[head.id] ?? 0) >= lotHours(v, head, st)) moveOn(s, head);
   }
   v.tick += 1;
@@ -234,31 +242,31 @@ function initial(): FakeState {
     { id: 'L5', job: 'J5', step: 0, quantity: 24, station: 'printer', knownDefects: 0 },
   ];
   const ledger: LedgerEntry[] = [];
-  for (let turn = 0; turn < 4; turn++) {
+  for (let turn = 1; turn <= 4; turn++) {
     ledger.push(
       { turn, kind: 'station', amount: -2800, note: 'LPBF printer' },
       { turn, kind: 'station', amount: -150, note: 'Stress relief furnace' },
       { turn, kind: 'station', amount: -2300, note: '3-axis mill and machinist' },
-      { turn, kind: 'station', amount: -1200, note: 'Rent and utilities' },
+      { turn, kind: 'station', amount: -1200, note: 'Overhead: rent and utilities' },
       { turn, kind: 'labor', amount: -1500, note: 'Support removal and finishing bench' },
     );
   }
   ledger.push(
-    { turn: 0, kind: 'material', amount: -540, job: 'J1' },
-    { turn: 0, kind: 'material', amount: -600, job: 'J2' },
-    { turn: 1, kind: 'material', amount: -300, job: 'J4' },
-    { turn: 2, kind: 'material', amount: -540, job: 'J3' },
-    { turn: 3, kind: 'material', amount: -600, job: 'J5' },
+    { turn: 1, kind: 'material', amount: -540, job: 'J1' },
+    { turn: 1, kind: 'material', amount: -600, job: 'J2' },
+    { turn: 2, kind: 'material', amount: -300, job: 'J4' },
+    { turn: 3, kind: 'material', amount: -540, job: 'J3' },
+    { turn: 4, kind: 'material', amount: -600, job: 'J5' },
   );
   const receivables: Receivable[] = [{ job: 'J1', amount: 7800, dueDay: 56 }];
   const utilization: Record<string, number> = { printer: 0.55, depowder: 0.35, furnace: 0.4, saw: 0.5, bench: 1, mill: 0.75, inspection: 0.6 };
-  const view: LiveView = {
-    turn: 4, day: 28, tick: 4 * HOURS_PER_WEEK, phase: 'week-review', seed: 20261217,
+  const view: ShopView = {
+    turn: 5, day: 28, tick: 4 * HOURS_PER_WEEK, phase: 'week-review', seed: 20261217,
     cash: 70000 + ledger.reduce((a, e) => a + e.amount, 0),
-    stations: stations.map(st => ({ ...st })), operators: 2, families,
+    stations: stations.map(st => ({ ...st })), crew: { depowder: 1, saw: 1, bench: 1, mill: 1, inspection: 1 }, overheadPerTurn: 1200, families,
     offers: [
-      { id: 'O7', customer: 'industrial', family: 'bracket', quantity: 24, needDay: 63, expiresTurn: 5 },
-      { id: 'O8', customer: 'hydraulic', family: 'manifold', quantity: 12, needDay: 70, expiresTurn: 5 },
+      { id: 'O7', customer: 'industrial', family: 'bracket', quantity: 24, needDay: 63, expiresTurn: 6 },
+      { id: 'O8', customer: 'hydraulic', family: 'manifold', quantity: 12, needDay: 70, expiresTurn: 6 },
     ],
     jobs, lots,
     loads: stations.map(st => ({ station: st.id, queueHours: 0, utilization: utilization[st.id] ?? 0 })),
@@ -279,7 +287,7 @@ function initial(): FakeState {
       'Cash fell $8,550, from $44,170 to $35,620. Weekly costs $7,950; material $600.',
     ],
   };
-  const s: FakeState = { view, progress: {}, worked: {}, shiftUsed: {}, queueAtWeekStart: {}, cashAtWeekStart: view.cash, weekNotes: [], nextId: 10 };
+  const s: FakeState = { view, progress: {}, worked: {}, shiftUsed: {}, queueAtWeekStart: {}, cashAtWeekStart: view.cash, weekNotes: [], nextId: 10, hired: 0 };
   view.loads = computeLoads(s);
   view.bottleneck = bottleneckOf(view);
   s.queueAtWeekStart = Object.fromEntries(view.loads.map(l => [l.station, l.queueHours]));
@@ -338,10 +346,13 @@ function apply(s: FakeState, move: ShopMove): void {
       s.weekNotes.push(`Bought ${st.name} for $${price.toLocaleString('en-US')}.`);
       break;
     }
-    case 'hire-operator':
-      v.operators += 1;
-      s.weekNotes.push('Hired an operator at $1,500 a week.');
+    case 'hire-operator': {
+      v.crew = { ...v.crew, [move.station]: (v.crew[move.station] ?? 0) + 1 };
+      s.hired += 1;
+      const st = v.stations.find(x => x.id === move.station);
+      s.weekNotes.push(`Hired a person for ${st?.name ?? move.station} at $1,500 a week.`);
       break;
+    }
     case 'end-turn':
       v.phase = 'running';
       return;
@@ -352,7 +363,7 @@ function apply(s: FakeState, move: ShopMove): void {
 
 export const fakeSource = {
   standIn: true as const,
-  view: (): LiveView => state.view,
+  view: (): ShopView => state.view,
   submit(move: ShopMove): void {
     moves.push(move);
     apply(state, move);

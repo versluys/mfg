@@ -1,9 +1,9 @@
 // The live factory floor: stations in route order, lots as dots queued in front of each station and
 // travelling between them, queue hours against a week of the station's hours, last week's
 // utilization, and the bottleneck marked. SVG redrawn every animation frame; no game rules here.
-import type { Lot, Station } from '../shared/game';
+import type { Lot, Station, ShopView } from '../shared/game';
 import { num, pct, s } from './dom';
-import type { LiveView } from './source';
+import { weeklyHours } from './quote-math';
 
 export const FLOOR_W = 1020;
 export const FLOOR_H = 450;
@@ -18,13 +18,13 @@ const BAR_WEEKS = 2;
 
 const PALETTE = ['#2f6fb0', '#d9822b', '#3a9a5b', '#8c5bb5', '#c2484d', '#2a9aa0', '#a8862c', '#5f6b7a'];
 
-export function jobColor(view: LiveView, job: string): string {
+export function jobColor(view: ShopView, job: string): string {
   const i = view.jobs.findIndex(j => j.id === job);
   return PALETTE[(i < 0 ? 0 : i) % PALETTE.length] ?? '#555';
 }
 
 /** Processes in route order, merged across part families. */
-export function processOrder(view: LiveView): string[] {
+export function processOrder(view: ShopView): string[] {
   const order: string[] = [];
   for (const f of view.families) for (const st of f.route) if (!order.includes(st.process)) order.push(st.process);
   for (const st of view.stations) if (!order.includes(st.process)) order.push(st.process);
@@ -33,6 +33,10 @@ export function processOrder(view: LiveView): string[] {
 
 interface Box { st: Station; x: number; w: number; cx: number }
 interface Transit { lot: Lot; color: string; from: [number, number]; to: [number, number]; start: number }
+
+function crewLabel(n: number): string {
+  return n === 0 ? 'no crew' : n === 1 ? '1 person' : `${n} people`;
+}
 
 function wrap(text: string, max: number): string[] {
   const lines: string[] = [];
@@ -61,7 +65,7 @@ export class Floor {
     this.el.append(this.staticLayer, this.dynamic);
   }
 
-  private layout(view: LiveView): void {
+  private layout(view: ShopView): void {
     const key = view.stations.map(st => st.id).join('|');
     if (key === this.layoutKey) return;
     this.layoutKey = key;
@@ -93,7 +97,7 @@ export class Floor {
     );
     for (const b of this.boxes) {
       const g = s('g', { tabindex: 0, role: 'button', class: 'station', 'aria-label': `${b.st.name}: select to see its queue`, 'data-id': b.st.id });
-      const title = s('title', {}, `${b.st.name}. ${b.st.hoursPerTurn} h a week${b.st.needsOperator ? ' on one shift' : ''}. Click or press Enter to inspect.`);
+      const title = s('title', {}, `${b.st.name}. ${b.st.needsOperator ? `${b.st.hoursPerTurn} h a week per person, on one shift` : `${b.st.hoursPerTurn} h a week, unattended`}. Click or press Enter to inspect.`);
       const rect = s('rect', { x: b.x, y: BOX_Y, width: b.w, height: BOX_H, rx: 6, class: 'box' });
       g.append(title, rect);
       wrap(b.st.name, Math.max(8, Math.floor(b.w / 6.4))).slice(0, 3).forEach((line, i) => {
@@ -114,7 +118,7 @@ export class Floor {
     return b ? [b.cx, BOX_Y - 14] : [16, BOX_Y + BOX_H / 2];
   }
 
-  update(view: LiveView, selected: string | null, now: number): void {
+  update(view: ShopView, selected: string | null, now: number): void {
     this.layout(view);
     // Detect lots that moved since the last frame and start a transit for each.
     const present = new Map(view.lots.map(l => [l.id, l]));
@@ -143,7 +147,8 @@ export class Floor {
       const st = b.st;
       const load = view.loads.find(l => l.station === st.id);
       const q = load?.queueHours ?? 0;
-      const weeks = st.hoursPerTurn > 0 ? q / st.hoursPerTurn : 0;
+      const cap = weeklyHours(view, st);
+      const weeks = cap > 0 ? q / cap : q > 0 ? Infinity : 0;
       const isBn = view.bottleneck === st.id;
       const rect = this.boxEls.get(st.id);
       rect?.setAttribute('class', `box${isBn ? ' bottleneck' : ''}${selected === st.id ? ' selected' : ''}`);
@@ -155,7 +160,7 @@ export class Floor {
       d.append(
         s('rect', { x: barX, y: QUEUE_TOP, width: 7, height: barMax, class: 'barbg' }),
         s('rect', { x: barX, y: BOX_Y - 12 - barH, width: 7, height: barH, class: weeks > 1 ? 'bar over' : 'bar' },
-          s('title', {}, `${num(q)} h waiting = ${num(weeks, 2)} weeks of this station's ${st.hoursPerTurn} h`)),
+          s('title', {}, `${num(q)} h waiting = ${num(weeks, 2)} weeks of this station's ${cap} h a week`)),
         s('line', { x1: barX - 3, x2: barX + 10, y1: weekY, y2: weekY, class: 'weekline' }),
       );
       if (weeks > BAR_WEEKS) d.append(s('text', { x: barX + 3.5, y: QUEUE_TOP - 4, 'text-anchor': 'middle', class: 'small over' }, '+'));
@@ -179,13 +184,15 @@ export class Floor {
 
       // Numbers inside the box, utilization under it.
       d.append(s('text', { x: b.cx, y: BOX_Y + BOX_H - 8, 'text-anchor': 'middle', class: `small${weeks > 1 ? ' over' : ''}` },
-        `${num(q)} h = ${num(weeks)} wk`));
+        cap > 0 ? `${num(q)} h = ${num(weeks)} wk` : `${num(q)} h, no crew`));
       const u = load?.utilization ?? 0;
       d.append(
         s('rect', { x: b.x, y: BOX_Y + BOX_H + 8, width: b.w, height: 7, class: 'barbg' }),
         s('rect', { x: b.x, y: BOX_Y + BOX_H + 8, width: b.w * Math.min(1, u), height: 7, class: 'util' },
-          s('title', {}, `Last week: worked ${num(u * st.hoursPerTurn)} of ${st.hoursPerTurn} h`)),
+          s('title', {}, `Last week: busy ${pct(u)} of the hours it had`)),
         s('text', { x: b.cx, y: BOX_Y + BOX_H + 28, 'text-anchor': 'middle', class: 'small' }, `busy last wk ${pct(u)}`),
+        s('text', { x: b.cx, y: BOX_Y + BOX_H + 42, 'text-anchor': 'middle', class: `small${st.needsOperator && cap === 0 ? ' over' : ''}` },
+          st.needsOperator ? crewLabel(view.crew[st.id] ?? 0) : 'unattended'),
       );
       if (isBn) {
         d.append(s('g', {},

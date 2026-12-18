@@ -1,11 +1,10 @@
 // The week review: the clock stops at the end of each week. Three tabs: what happened (numbers, no
 // advice), the quote desk (cost buildup from the shop's own hours, yield and queues, with the cash
 // timing of the job), and upgrades. Continue resumes the clock.
-import type { LedgerKind, ShopMove, Station } from '../shared/game';
+import type { LedgerKind, ShopMove, Station, ShopView } from '../shared/game';
 import { cashTimeline } from './cash-timeline';
 import { annotate, h, num, pct, term, usd } from './dom';
-import { estimateQuote } from './quote-math';
-import type { LiveView } from './source';
+import { estimateQuote, weeklyHours } from './quote-math';
 
 type Submit = (m: ShopMove) => void;
 export type ReviewTab = 'summary' | 'quote' | 'upgrades';
@@ -22,7 +21,7 @@ const KIND_LABEL: Record<LedgerKind, string> = {
   receipt: 'Customer payments', purchase: 'Equipment bought', hire: 'Hiring',
 };
 
-export function review(view: LiveView, rs: ReviewState, submit: Submit, onContinue: () => void, rerender: () => void): HTMLElement {
+export function review(view: ShopView, rs: ReviewState, submit: Submit, onContinue: () => void, rerender: () => void): HTMLElement {
   const tabs: [ReviewTab, string, string][] = [['summary', 'What happened', 's'], ['quote', 'Quote desk', 'q'], ['upgrades', 'Upgrades', 'u']];
   const tabBar = h('div', { class: 'tabs', role: 'tablist' }, tabs.map(([id, label, key]) =>
     h('button', {
@@ -31,16 +30,16 @@ export function review(view: LiveView, rs: ReviewState, submit: Submit, onContin
     }, label, h('kbd', {}, key.toUpperCase()))));
 
   const body = rs.tab === 'summary' ? summary(view) : rs.tab === 'quote' ? quoteDesk(view, rs, submit, rerender) : upgrades(view, submit);
-  return h('div', { class: 'review', role: 'dialog', 'aria-modal': 'true', 'aria-label': `End of week ${view.turn}` },
+  return h('div', { class: 'review', role: 'dialog', 'aria-modal': 'true', 'aria-label': `End of week ${view.turn - 1}` },
     h('header', {},
-      h('h1', {}, `End of week ${view.turn}`),
+      h('h1', {}, `End of week ${view.turn - 1}`),
       h('span', { class: 'muted' }, `Day ${view.day}. Cash ${usd(view.cash)}.`),
       tabBar,
       h('button', { type: 'button', class: 'primary', id: 'continue', title: 'Resume the clock (Enter)', onclick: onContinue }, 'Continue', h('kbd', {}, 'Enter'))),
     h('div', { class: 'reviewbody' }, body));
 }
 
-function summary(view: LiveView): HTMLElement {
+function summary(view: ShopView): HTMLElement {
   const last = view.turn - 1;
   const byKind = new Map<LedgerKind, number>();
   for (const e of view.ledger.filter(x => x.turn === last)) byKind.set(e.kind, (byKind.get(e.kind) ?? 0) + e.amount);
@@ -52,18 +51,20 @@ function summary(view: LiveView): HTMLElement {
     h('section', { class: 'col' },
       h('h2', {}, 'Stations last week'),
       h('table', { class: 'tbl' },
-        h('thead', {}, h('tr', {}, h('th', {}, 'Station'), h('th', { class: 'num' }, 'Worked'), h('th', { class: 'num' }, 'Busy'), h('th', { class: 'num' }, 'Queue now'), h('th', { class: 'num' }, 'Weeks of work'))),
+        h('thead', {}, h('tr', {}, h('th', {}, 'Station'), h('th', { class: 'num' }, 'Crew'), h('th', { class: 'num' }, 'Hours a week'), h('th', { class: 'num', title: 'Share of last week\u2019s available hours spent working' }, 'Busy last week'), h('th', { class: 'num' }, 'Queue now'), h('th', { class: 'num' }, 'Weeks of work'))),
         h('tbody', {}, view.stations.map(st => {
           const l = view.loads.find(x => x.station === st.id);
-          const weeks = st.hoursPerTurn ? (l?.queueHours ?? 0) / st.hoursPerTurn : 0;
+          const cap = weeklyHours(view, st);
+          const weeks = cap ? (l?.queueHours ?? 0) / cap : 0;
           return h('tr', { class: view.bottleneck === st.id ? 'bn' : '' },
             h('td', {}, annotate(st.name), view.bottleneck === st.id ? h('span', { class: 'pill', title: 'Largest queue relative to its weekly hours' }, 'Bottleneck') : null),
-            h('td', { class: 'num' }, `${num((l?.utilization ?? 0) * st.hoursPerTurn)} of ${st.hoursPerTurn} h`),
+            h('td', { class: 'num' }, st.needsOperator ? String(view.crew[st.id] ?? 0) : 'none needed'),
+            h('td', { class: 'num' }, `${cap} h`),
             h('td', { class: 'num' }, pct(l?.utilization ?? 0)),
             h('td', { class: 'num' }, `${num(l?.queueHours ?? 0)} h`),
             h('td', { class: `num${weeks > 1 ? ' over' : ''}` }, num(weeks, 2)));
         }))),
-      h('h2', {}, `Cash in week ${view.turn}`),
+      h('h2', {}, `Cash in week ${last}`),
       h('table', { class: 'tbl narrow' },
         h('tbody', {},
           [...byKind.entries()].map(([k, v]) => h('tr', {}, h('td', {}, KIND_LABEL[k]), h('td', { class: 'num' }, usd(v)))),
@@ -74,7 +75,7 @@ function summary(view: LiveView): HTMLElement {
         h('tr', {}, h('td', {}, c.name), h('td', { class: 'num', title: 'Share of recent deliveries on time with no reported escapes' }, `delivery score ${pct(c.deliveryScore)}`)))))));
 }
 
-function quoteDesk(view: LiveView, rs: ReviewState, submit: Submit, rerender: () => void): HTMLElement {
+function quoteDesk(view: ShopView, rs: ReviewState, submit: Submit, rerender: () => void): HTMLElement {
   if (!rs.offer || !view.offers.some(o => o.id === rs.offer)) rs.offer = view.offers[0]?.id ?? null;
   const offer = view.offers.find(o => o.id === rs.offer);
   const list = h('div', { class: 'offers', role: 'listbox', 'aria-label': 'Job offers' }, view.offers.length ? view.offers.map(o => {
@@ -86,7 +87,7 @@ function quoteDesk(view: LiveView, rs: ReviewState, submit: Submit, rerender: ()
     },
     h('strong', {}, `${o.quantity} ${fam?.name.toLowerCase() ?? o.family}`), h('br'),
     h('span', { class: 'small' }, cust?.name ?? o.customer), h('br'),
-    h('span', { class: 'small muted' }, `needed day ${o.needDay}, closes end of week ${o.expiresTurn + 1}`));
+    h('span', { class: 'small muted' }, `needed day ${o.needDay}, closes end of week ${o.expiresTurn}`));
   }) : h('p', { class: 'muted' }, 'No open offers this week.'));
 
   if (!offer) return h('div', { class: 'quote' }, list, h('div', {}), h('div', { class: 'span' }, cashTimeline(view, 1090, 200)));
@@ -164,7 +165,7 @@ function dayDiff(d: number): string {
   return d === 0 ? 'on' : d > 0 ? `${d} days after` : `${-d} days before`;
 }
 
-function upgrades(view: LiveView, submit: Submit): HTMLElement {
+function upgrades(view: ShopView, submit: Submit): HTMLElement {
   const seen = new Set<string>();
   const buyable: Station[] = [];
   for (const st of view.stations) {
@@ -183,12 +184,21 @@ function upgrades(view: LiveView, submit: Submit): HTMLElement {
             h('td', {}, annotate(st.name)),
             h('td', { class: 'num' }, usd(price)),
             h('td', { class: 'num' }, usd(st.costPerTurn)),
-            h('td', { class: 'num' }, `${st.hoursPerTurn} h`),
+            h('td', { class: 'num' }, st.needsOperator ? `${st.hoursPerTurn} h per person` : `${st.hoursPerTurn} h`),
             h('td', {}, h('button', { type: 'button', class: 'mini wide', disabled: price > view.cash, onclick: () => submit({ type: 'buy-station', station: st }) }, 'Buy')));
         })))),
     h('section', { class: 'col' },
-      h('h2', {}, 'People'),
-      h('p', {}, `Operators: ${view.operators}.`),
-      h('button', { type: 'button', class: 'mini wide', onclick: () => submit({ type: 'hire-operator' }) }, 'Hire an operator'),
-      h('p', { class: 'small muted' }, `Cash now ${usd(view.cash)}.`)));
+      h('h2', {}, 'Hire a person for a station'),
+      h('table', { class: 'tbl' },
+        h('thead', {}, h('tr', {}, h('th', {}, 'Station'), h('th', { class: 'num' }, 'Crew now'), h('th', { class: 'num' }, 'Hours a week now'), h('th', { class: 'num' }, 'With one more'), h('th', {}))),
+        h('tbody', {}, view.stations.filter(st => st.needsOperator).map(st => {
+          const crew = view.crew[st.id] ?? 0;
+          return h('tr', {},
+            h('td', {}, annotate(st.name)),
+            h('td', { class: 'num' }, String(crew)),
+            h('td', { class: 'num' }, `${weeklyHours(view, st)} h`),
+            h('td', { class: 'num' }, `${st.hoursPerTurn * (crew + 1)} h`),
+            h('td', {}, h('button', { type: 'button', class: 'mini wide', 'aria-label': `Hire a person for ${st.name}`, onclick: () => submit({ type: 'hire-operator', station: st.id }) }, 'Hire')));
+        }))),
+      h('p', { class: 'small muted' }, `Cash now ${usd(view.cash)}. Each person adds the station\u2019s base hours on one shift.`)));
 }

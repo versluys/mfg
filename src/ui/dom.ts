@@ -53,9 +53,9 @@ export function pct(x: number): string {
   return `${Math.round(x * 100)}%`;
 }
 
-/** One turn is one week (design 5.1), so a day falls in turn floor(day / 7). */
+/** One turn is one week, numbered from 1 (contract), so day d falls in week floor(d / 7) + 1. */
 export function turnOfDay(day: number): number {
-  return Math.floor(day / 7);
+  return Math.floor(day / 7) + 1;
 }
 
 /** Acronyms and terms explained on hover wherever they appear on screen. */

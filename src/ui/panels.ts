@@ -1,26 +1,29 @@
 // Side panels on the live screen: the station inspector (queue order, inspection sampling) and the
 // job list (where each job's lots are, promise dates, release). Every change goes out as a move.
-import type { ShopMove } from '../shared/game';
+import type { ShopMove, ShopView } from '../shared/game';
 import { annotate, h, num, pct, usd } from './dom';
 import { jobColor } from './floor';
-import type { LiveView } from './source';
+import { rateOf, weeklyHours } from './quote-math';
 
 type Submit = (m: ShopMove) => void;
 
-export function inspectorKey(view: LiveView, id: string | null): string {
+export function inspectorKey(view: ShopView, id: string | null): string {
   const lots = view.lots.filter(l => l.station === id).map(l => l.id).join(',');
   const st = view.stations.find(x => x.id === id);
+  const crew = view.crew[id ?? ''] ?? 0;
   const q = view.loads.find(l => l.station === id)?.queueHours ?? 0;
-  return `${id}|${lots}|${view.turn}|${view.bottleneck}|${st?.hoursPerTurn}|${q.toFixed(1)}|${view.inspectionSampling[id ?? ''] ?? ''}`;
+  return `${id}|${lots}|${view.turn}|${view.bottleneck}|${st?.hoursPerTurn}|${crew}|${q.toFixed(1)}|${view.inspectionSampling[id ?? ''] ?? ''}`;
 }
 
-export function inspector(view: LiveView, id: string | null, submit: Submit): HTMLElement {
+export function inspector(view: ShopView, id: string | null, submit: Submit): HTMLElement {
   const st = view.stations.find(x => x.id === id);
   if (!st) return h('section', { class: 'panel' }, h('h2', {}, 'Station'), h('p', { class: 'muted' }, 'Select a station on the floor.'));
   const load = view.loads.find(l => l.station === st.id);
   const q = load?.queueHours ?? 0;
   const lots = view.lots.filter(l => l.station === st.id);
-  const rate = st.hoursPerTurn > 0 ? st.costPerTurn / st.hoursPerTurn : 0;
+  const cap = weeklyHours(view, st);
+  const rate = rateOf(view, st);
+  const crew = view.crew[st.id] ?? 0;
 
   const move = (from: number, to: number) => {
     const ids = lots.map(l => l.id);
@@ -48,12 +51,13 @@ export function inspector(view: LiveView, id: string | null, submit: Submit): HT
   const section = h('section', { class: 'panel' },
     h('h2', {}, annotate(st.name), view.bottleneck === st.id ? h('span', { class: 'pill', title: 'Largest queue relative to its weekly hours' }, 'Bottleneck') : null),
     h('dl', { class: 'facts' },
-      h('dt', {}, 'Hours a week'), h('dd', {}, `${st.hoursPerTurn} h${st.needsOperator ? ', one shift with an operator' : ', runs unattended'}`),
+      h('dt', {}, 'Crew'), h('dd', {}, st.needsOperator ? `${crew} ${crew === 1 ? 'person' : 'people'}, ${st.hoursPerTurn} h a week each on one shift` : 'runs unattended'),
+      h('dt', {}, 'Hours a week'), h('dd', {}, `${cap} h`),
       h('dt', {}, 'Setup'), h('dd', {}, `${st.setupHours} h on a change of part family`),
       st.cycleHours ? [h('dt', {}, 'Batch'), h('dd', {}, `${st.batchSize} parts per ${st.cycleHours} h cycle`)] : null,
       h('dt', {}, 'Cost'), h('dd', {}, `${usd(st.costPerTurn)} a week = ${usd(rate)} per available hour`),
-      h('dt', {}, 'Queue'), h('dd', {}, `${num(q)} h in ${lots.length} lot${lots.length === 1 ? '' : 's'} = ${num(st.hoursPerTurn ? q / st.hoursPerTurn : 0, 2)} weeks of its hours`),
-      h('dt', {}, 'Last week'), h('dd', {}, `busy ${pct(load?.utilization ?? 0)}, ${num((load?.utilization ?? 0) * st.hoursPerTurn)} of ${st.hoursPerTurn} h`)),
+      h('dt', {}, 'Queue'), h('dd', {}, `${num(q)} h in ${lots.length} lot${lots.length === 1 ? '' : 's'} ${cap > 0 ? ` = ${num(q / cap, 2)} weeks of its hours` : ''}`),
+      h('dt', {}, 'Last week'), h('dd', {}, `busy ${pct(load?.utilization ?? 0)} of the hours it had`)),
     lots.length
       ? h('table', { class: 'tbl' },
         h('thead', {}, h('tr', {}, h('th', {}, 'Job'), h('th', {}, 'Lot'), h('th', { class: 'num' }, 'Hours'), h('th', { class: 'num' }, 'Promise'), h('th', {}, 'Order'))),
@@ -77,11 +81,11 @@ export function inspector(view: LiveView, id: string | null, submit: Submit): HT
   return section;
 }
 
-export function jobsKey(view: LiveView): string {
+export function jobsKey(view: ShopView): string {
   return view.jobs.map(j => `${j.id}:${j.status}`).join(',') + '|' + view.lots.map(l => `${l.id}@${l.station}`).join(',') + `|${view.day}`;
 }
 
-export function jobsPanel(view: LiveView, submit: Submit): HTMLElement {
+export function jobsPanel(view: ShopView, submit: Submit): HTMLElement {
   const open = view.jobs.filter(j => j.status !== 'paid' && j.status !== 'lost' && j.status !== 'quoted');
   const order = view.families[0]?.route.length ?? 0;
   const rows = open.map(job => {

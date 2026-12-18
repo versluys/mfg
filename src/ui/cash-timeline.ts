@@ -21,7 +21,7 @@ export function cashWeeks(view: ShopView, ahead: number, overlay?: CashOverlay):
   let cash = view.cash - total;
   const recurring = view.ledger.filter(e => e.turn === view.turn - 1 && RECURRING.has(e.kind)).reduce((a, e) => a + e.amount, 0);
   const weeks: Week[] = [];
-  for (let t = 0; t <= view.turn + ahead; t++) {
+  for (let t = 1; t <= view.turn + ahead; t++) {
     const actual = view.ledger.filter(e => e.turn === t);
     let out = actual.filter(e => e.amount < 0).reduce((a, e) => a + e.amount, 0);
     let inn = actual.filter(e => e.amount > 0).reduce((a, e) => a + e.amount, 0);
@@ -55,37 +55,37 @@ export function cashTimeline(view: ShopView, width: number, height: number, over
     svg.append(s('line', { x1: left, x2: right, y1: y(v), y2: y(v), class: v === 0 ? 'zero' : 'grid' }),
       s('text', { x: left - 6, y: y(v) + 4, 'text-anchor': 'end', class: 'small' }, usd(v)));
   }
-  const todayX = left + (view.turn) * colW;
+  const todayX = left + (view.turn - 1) * colW;
   svg.append(s('rect', { x: todayX, y: top - 8, width: right - todayX, height: bottom - top + 8, class: 'futurebg' }),
     s('text', { x: todayX + 4, y: top + 2, class: 'small' }, 'projected'));
 
   const pts: string[] = [];
   let lowest: Week | null = null;
   for (const w of weeks) {
-    const x = left + w.t * colW;
+    const x = left + (w.t - 1) * colW;
     const bw = colW * 0.34;
     const cls = w.future ? ' future' : '';
     svg.append(
       s('rect', { x: x + colW * 0.14, y: y(0), width: bw, height: Math.max(0, y(w.out) - y(0)), class: `out${cls}` },
-        s('title', {}, `Week ${w.t + 1}: out ${usd(-w.out)}${w.future ? ' (projected: last week\u2019s station and labor costs, plus anything already paid)' : ''}`)),
+        s('title', {}, `Week ${w.t}: out ${usd(-w.out)}${w.future ? ' (projected: last week\u2019s station and labor costs, plus anything already paid)' : ''}`)),
       s('rect', { x: x + colW * 0.52, y: y(w.inn), width: bw, height: Math.max(0, y(0) - y(w.inn)), class: `in${cls}` },
-        s('title', {}, `Week ${w.t + 1}: in ${usd(w.inn)}${w.future ? ' (receivables on their net-30 due day)' : ''}`)),
+        s('title', {}, `Week ${w.t}: in ${usd(w.inn)}${w.future ? ' (receivables on their net-30 due day)' : ''}`)),
     );
     if (w.extraOut) svg.append(s('rect', { x: x + colW * 0.14, y: y(w.out), width: bw, height: y(w.out + w.extraOut) - y(w.out), class: 'ifwon' },
       s('title', {}, `${overlay?.label}: material ${usd(-w.extraOut)} paid on release`)));
     if (w.extraIn) svg.append(s('rect', { x: x + colW * 0.52, y: y(w.inn + w.extraIn), width: bw, height: y(w.inn) - y(w.inn + w.extraIn), class: 'ifwon' },
       s('title', {}, `${overlay?.label}: ${usd(w.extraIn)} paid on day ${overlay?.inDay}`)));
-    svg.append(s('text', { x: x + colW / 2, y: height - 6, 'text-anchor': 'middle', class: `small${w.t === view.turn ? ' strong' : ''}` }, `W${w.t + 1}`));
+    svg.append(s('text', { x: x + colW / 2, y: height - 6, 'text-anchor': 'middle', class: `small${w.t === view.turn ? ' strong' : ''}` }, `W${w.t}`));
     pts.push(`${x + colW / 2},${y(w.cash)}`);
     if (w.future && (!lowest || w.cash < lowest.cash)) lowest = w;
   }
   svg.append(s('polyline', { points: pts.join(' '), class: 'cashline' }));
   for (const w of weeks) {
-    svg.append(s('circle', { cx: left + w.t * colW + colW / 2, cy: y(w.cash), r: 3, class: w.cash < 0 ? 'cashdot neg' : 'cashdot' },
-      s('title', {}, `Cash at end of week ${w.t + 1}: ${usd(w.cash)}`)));
+    svg.append(s('circle', { cx: left + (w.t - 1) * colW + colW / 2, cy: y(w.cash), r: 3, class: w.cash < 0 ? 'cashdot neg' : 'cashdot' },
+      s('title', {}, `Cash at end of week ${w.t}: ${usd(w.cash)}`)));
   }
   if (lowest) {
-    const lx = left + lowest.t * colW + colW / 2;
+    const lx = left + (lowest.t - 1) * colW + colW / 2;
     svg.append(s('text', { x: lx, y: y(lowest.cash) - 8, 'text-anchor': 'middle', class: `small strong${lowest.cash < 0 ? ' over' : ''}` }, `low ${usd(lowest.cash)}`));
   }
 

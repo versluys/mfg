@@ -43,8 +43,17 @@ export function stationFor(view: ShopView, process: string): Station | null {
   return view.stations.find(st => st.process === process) ?? null;
 }
 
-export function rateOf(st: Station | null): number {
-  return st && st.hoursPerTurn > 0 ? st.costPerTurn / st.hoursPerTurn : 0;
+/** Hours a station can work in a week: its base hours times the people assigned, if it needs an operator
+ *  (contract: each person adds the station's base hours). Display arithmetic, read from the view. */
+export function weeklyHours(view: ShopView, st: Station): number {
+  if (st.kind === 'outside') return 0;
+  return st.needsOperator ? st.hoursPerTurn * Math.max(0, view.crew[st.id] ?? 0) : st.hoursPerTurn;
+}
+
+/** Station cost per hour it can work: weekly cost over weekly hours. */
+export function rateOf(view: ShopView, st: Station | null): number {
+  const hours = st ? weeklyHours(view, st) : 0;
+  return st && hours > 0 ? st.costPerTurn / hours : 0;
 }
 
 export function estimateQuote(view: ShopView, familyId: string, quantity: number): QuoteEstimate | null {
@@ -59,7 +68,8 @@ export function estimateQuote(view: ShopView, familyId: string, quantity: number
   const steps: StepEstimate[] = route.map((step, index) => {
     const station = stationFor(view, step.process);
     const partsIn = parts;
-    const rate = rateOf(station);
+    const rate = rateOf(view, station);
+    const cap = station ? weeklyHours(view, station) : 0;
     let hours = 0, cost = 0, waitDays = 0, workDays = 0, outsideDays = 0, reworkHours = 0;
     if (station?.outside) {
       cost = Math.ceil(partsIn) * station.outside.pricePerPart;
@@ -76,13 +86,15 @@ export function estimateQuote(view: ShopView, familyId: string, quantity: number
           if (!rs) continue;
           const extra = partsIn * step.baseDefectRate * rs.hoursPerPart;
           reworkHours += extra;
-          cost += extra * rateOf(stationFor(view, rs.process));
+          cost += extra * rateOf(view, stationFor(view, rs.process));
         }
       }
       const queue = view.loads.find(l => l.station === station.id)?.queueHours ?? 0;
-      if (station.hoursPerTurn > 0) {
-        waitDays = (queue / station.hoursPerTurn) * 7;
-        workDays = ((hours + reworkHours) / station.hoursPerTurn) * 7;
+      if (cap > 0) {
+        waitDays = (queue / cap) * 7;
+        workDays = ((hours + reworkHours) / cap) * 7;
+      } else {
+        waitDays = Infinity;
       }
     }
     elapsed += waitDays + workDays + outsideDays;
