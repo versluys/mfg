@@ -130,6 +130,61 @@ export function queueHours(s: SimState, st: Station): number {
   return hours;
 }
 
+/**
+ * Hours of work still to come back to a process: for every released lot, each route step after the
+ * one it is waiting for or in that uses `process`. The current step is not counted here; it is in
+ * the queue hours of the station that holds the lot (or at an outside process). One-at-a-time steps
+ * count quantity x hoursPerPart, without setup (the order they will arrive in is not known yet).
+ * Batch steps count one cycle per full or partial load, grouping parts by family and step.
+ * `proto` is a station that runs the process; it says whether the process is batch and its load size.
+ */
+function futureHours(s: SimState, process: string, proto: Station): number {
+  let hours = 0;
+  const batchParts = new Map<string, { step: RouteStep; parts: number }>();
+  for (const lot of s.lots) {
+    const route = familyOfLot(s, lot).route;
+    // Only work that will return: the lot is at this process now or has already been through it.
+    // A lot that has not reached the process yet is not counted; see sim-spec 7 for why.
+    if (!route.slice(0, lot.step + 1).some(r => r.process === process)) continue;
+    for (let i = lot.step + 1; i < route.length; i++) {
+      const r = route[i] as RouteStep;
+      if (r.process !== process) continue;
+      if (isBatch(proto)) {
+        const key = `${familyOfLot(s, lot).id}#${i}`;
+        const g = batchParts.get(key) ?? { step: r, parts: 0 };
+        g.parts += lot.quantity;
+        batchParts.set(key, g);
+      } else {
+        hours += lot.quantity * r.hoursPerPart;
+      }
+    }
+  }
+  for (const g of batchParts.values()) hours += Math.ceil(g.parts / loadSize(proto, g.step)) * (proto.cycleHours ?? 0);
+  return hours;
+}
+
+/**
+ * Forward load of a station (issue #30): the work waiting at it now (queueHours) plus its share of
+ * the work that released lots will still bring back to its process. In Option A a plate waiting at
+ * the furnace will return to the bench twice (saw, then support removal); that bench work counts
+ * here, though it is not in the bench's queue yet.
+ *
+ * When several in-house stations run the same process, the future work is shared in proportion to
+ * their weekly capacity, which is how routing will spread it (least load relative to capacity). A
+ * station with no crew gets no share unless every station of that process has none; then they share
+ * it evenly. Outside processes have no forward load.
+ */
+export function forwardHours(s: SimState, st: Station): number {
+  if (st.kind === 'outside') return 0;
+  const now = queueHours(s, st);
+  const peers = s.stations.filter(x => x.process === st.process && x.kind !== 'outside');
+  const future = futureHours(s, st.process, st);
+  if (future <= EPS) return now;
+  const totalCap = peers.reduce((n, x) => n + weeklyCapacity(s, x), 0);
+  if (totalCap <= 0) return now + future / peers.length;
+  return now + (future * weeklyCapacity(s, st)) / totalCap;
+}
+
 export function computeLoads(s: SimState): StationLoad[] {
   return s.stations.map(st => {
     const avail = s.flow.lastAvailable[st.id] ?? 0;
@@ -139,8 +194,10 @@ export function computeLoads(s: SimState): StationLoad[] {
 }
 
 /**
- * The station with the most work waiting relative to its weekly capacity (design 4). A station with
- * work and no operator has zero capacity and is the bottleneck. Outside processes are not stations
+ * The station with the most remaining work relative to its weekly capacity (design 4, issue #30).
+ * Remaining work is the forward load: waiting now plus what released lots will still bring back.
+ * Weekly capacity is base hours times crew; a batch station's is its cycle hours a week. A station
+ * with work and no crew has zero capacity and is the bottleneck. Outside processes are not stations
  * with capacity and are never the bottleneck. Ties go to the earlier station in the list.
  */
 export function findBottleneck(s: SimState): StationId | null {
@@ -148,11 +205,11 @@ export function findBottleneck(s: SimState): StationId | null {
   let bestRatio = 0;
   for (const st of s.stations) {
     if (st.kind === 'outside') continue;
-    const q = queueHours(s, st);
+    const q = forwardHours(s, st);
     if (q <= EPS) continue;
     const cap = weeklyCapacity(s, st);
     const ratio = cap > 0 ? q / cap : Infinity;
-    if (ratio > bestRatio) {
+    if (ratio > bestRatio + EPS) {
       bestRatio = ratio;
       best = st.id;
     }
@@ -168,7 +225,7 @@ function newLotId(s: SimState): LotId {
 /** Split `quantity` parts off a lot into a new lot placed right after it in the same queue. */
 function splitLot(s: SimState, lot: Lot, quantity: number): Lot {
   // Hidden and known defects stay with the original lot until yield lands (issue #5) and defines a split.
-  const rest: Lot = { ...lot, id: newLotId(s), quantity, knownDefects: 0 };
+  const rest: Lot = { ...lot, id: newLotId(s), quantity, knownDefects: 0, inWork: false };
   lot.quantity -= quantity;
   s.lots.splice(s.lots.indexOf(lot) + 1, 0, rest);
   const at = s.flow.queuedAt[lot.id];
@@ -291,6 +348,10 @@ export function workStation(s: SimState, st: Station, hours: number, done: Lot[]
       a = startWork(s, st);
       if (!a) break;
       s.flow.active[st.id] = a;
+      for (const id of a.lots) {
+        const lot = s.lots.find(l => l.id === id);
+        if (lot) lot.inWork = true;
+      }
     }
     const spend = Math.min(left, a.hoursLeft);
     a.hoursLeft -= spend;
@@ -299,7 +360,10 @@ export function workStation(s: SimState, st: Station, hours: number, done: Lot[]
     if (a.hoursLeft <= EPS) {
       for (const id of a.lots) {
         const lot = s.lots.find(l => l.id === id);
-        if (lot) done.push(lot);
+        if (lot) {
+          lot.inWork = false;
+          done.push(lot);
+        }
       }
       s.flow.active[st.id] = null;
       // Finished lots leave the queue view now so the station does not pick them again this hour.

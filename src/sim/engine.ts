@@ -10,7 +10,7 @@ import {
   type Station,
   type Tick,
 } from '../shared/game';
-import { computeLoads, crewFactor, findBottleneck, queuedLots, routeLot, stationHoursAt, workStation, round } from './flow';
+import { computeLoads, crewFactor, findBottleneck, forwardHours, queuedLots, routeLot, stationHoursAt, workStation, round } from './flow';
 import { MoveError, type SimState } from './types';
 
 const clone = <T>(x: T): T => structuredClone(x);
@@ -54,7 +54,8 @@ export function createGame(start: StartingShop, seed: number): SimState {
     overheadPerTurn: start.overheadPerTurn,
     families: clone(start.families),
     offers: clone(start.offers),
-    jobs: clone(start.jobs),
+    // needDay defaults to promiseDay when the starting data leaves it out (sim-spec 11a).
+    jobs: clone(start.jobs).map(j => ({ ...j, needDay: j.needDay ?? j.promiseDay })),
     lots: [],
     inspectionSampling: Object.fromEntries(stations.filter(s => s.kind === 'inspection').map(s => [s.id, 1])),
     customers: clone(start.customers),
@@ -148,7 +149,7 @@ function release(s: SimState, jobId: string, lotSize: number): void {
   job.status = 'released';
   for (let left = job.quantity; left > 0; left -= lotSize) {
     s.flow.nextLot += 1;
-    const lot: Lot = { id: `L${s.flow.nextLot}`, job: job.id, step: 0, quantity: Math.min(lotSize, left), station: null, knownDefects: 0 };
+    const lot: Lot = { id: `L${s.flow.nextLot}`, job: job.id, step: 0, quantity: Math.min(lotSize, left), station: null, knownDefects: 0, inWork: false };
     s.lots.push(lot);
     routeLot(s, lot);
   }
@@ -237,13 +238,16 @@ function endWeek(s: SimState): void {
     if (st.kind === 'outside') continue;
     const l = loads.find(x => x.station === st.id);
     const avail = s.flow.lastAvailable[st.id] ?? 0;
+    const waiting = l?.queueHours ?? 0;
+    const returning = forwardHours(s, st) - waiting;
     s.flow.events.push(
-      `Week ${week}: ${st.name} worked ${(s.flow.lastWorked[st.id] ?? 0).toFixed(1)} of ${avail.toFixed(1)} h, ${(l?.queueHours ?? 0).toFixed(1)} h of work waiting.`,
+      `Week ${week}: ${st.name} worked ${(s.flow.lastWorked[st.id] ?? 0).toFixed(1)} of ${avail.toFixed(1)} h, ${waiting.toFixed(1)} h of work waiting` +
+        (returning > 0.05 ? `, ${returning.toFixed(1)} h more coming back from lots already through it.` : '.'),
     );
   }
   if (fixed + s.overheadPerTurn > 0) s.flow.events.push(`Week ${week}: fixed costs $${fixed + s.overheadPerTurn} (stations $${fixed}, overhead $${s.overheadPerTurn}).`);
   const b = findBottleneck(s);
-  if (b) s.flow.events.push(`Week ${week}: most work waiting relative to capacity at ${s.stations.find(x => x.id === b)?.name}.`);
+  if (b) s.flow.events.push(`Week ${week}: most work in front of it relative to weekly capacity at ${s.stations.find(x => x.id === b)?.name}.`);
   s.turn = weekOf(s.tick);
   s.phase = 'week-review';
 }
