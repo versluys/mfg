@@ -1,11 +1,14 @@
-/* First Article screens. Reference size 1440 x 900, desktop first. */
+/* First Article screens. Reference sizes 1440 x 900 desktop, 390 x 844 and 844 x 390 phone.
+   Desktop rules come first; the phone rules are the block at the end (same breakpoint as layout.ts). */
 :root {
   --ink: #1d232b; --muted: #6b7480; --line: #d6dbe1; --bg: #f5f6f8; --panel: #fff;
   --accent: #2f6fb0; --over: #c2392f; --good: #3a9a5b; --future: #eef2f7;
   font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink);
 }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); min-width: 1400px; }
+body { margin: 0; background: var(--bg); }
+@media (min-width: 1024px) { body { min-width: 1400px; } }
+body.noscroll { overflow: hidden; }
 h1 { font-size: 18px; margin: 0; }
 h2 { font-size: 13px; margin: 10px 0 6px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
 abbr[title] { text-decoration: underline dotted; cursor: help; }
@@ -36,12 +39,15 @@ button:focus-visible, [tabindex]:focus-visible, input:focus-visible { outline: 2
 
 footer { height: 26px; display: flex; align-items: center; gap: 10px; padding: 0 16px; color: var(--muted); font-size: 11px; border-top: 1px solid var(--line); background: var(--panel); }
 footer .keys { margin-left: auto; }
+footer .tapkeys { display: none; }
 .notice { display: none; }
 .notice.on { display: block; position: fixed; top: 54px; left: 50%; transform: translateX(-50%); z-index: 20; max-width: 640px; background: #fff3cd; color: #5c4500; border: 1px solid #e6cf7a; border-radius: 4px; padding: 6px 12px; box-shadow: 0 2px 8px rgba(0,0,0,.15); }
 .emptybook { background: #fff3cd; color: #5c4500; border: 1px solid #e6cf7a; border-radius: 4px; padding: 6px 10px; }
 
 /* Floor */
 .floor text { font-size: 11px; fill: var(--ink); }
+/* Numbers and dots drawn over a station must not swallow the click or tap meant for the station. */
+.floor text, .floor circle { pointer-events: none; }
 .floor .label { font-size: 11px; font-weight: 600; }
 .floor .small { font-size: 10.5px; fill: var(--muted); }
 .floor .small.over { fill: var(--over); font-weight: 600; }
@@ -136,3 +142,121 @@ footer .keys { margin-left: auto; }
 .quoteform .primary { margin-left: 0; }
 .result p { margin: 4px 0; }
 .nowrap { white-space: nowrap; }
+
+/* Tap-to-open definitions (tips.ts). */
+.tip { display: none; position: fixed; z-index: 40; max-width: min(320px, calc(100vw - 12px)); background: var(--ink); color: #fff; border-radius: 6px; padding: 6px 10px; font-size: 12.5px; line-height: 1.4; box-shadow: 0 4px 14px rgba(0,0,0,.25); pointer-events: none; }
+.tip.on { display: block; }
+
+/* Shell pieces that only a phone shows. */
+.controls { display: contents; }
+.dash { display: contents; }
+.barbtn, .sheethead, .hidefloor { display: none; }
+.reviewtitle { display: flex; align-items: baseline; gap: 16px; }
+.reviewacts { display: contents; }
+
+/* Touch screens of any size: tap targets at least 44 px. */
+@media (pointer: coarse) {
+  .speed, .tab, .primary, .close, .barbtn, .offer { min-height: 44px; }
+  .mini { min-width: 44px; min-height: 44px; font-size: 14px; }
+  .speed { min-width: 44px; }
+}
+
+/* Phone (portrait 390 x 844, landscape 844 x 390) and any window narrower than 1024 px. */
+@media (max-width: 1023px) {
+  :root { font-size: 14px; }
+  /* 16 px inputs stop iOS from zooming on focus; pinch zoom stays allowed (index.html). */
+  input, select, textarea { font-size: 16px; }
+  .speed, .tab, .primary, .close, .barbtn, .offer { min-height: 44px; }
+  .mini { min-width: 44px; min-height: 44px; font-size: 14px; }
+  .lotsize { width: 64px; min-height: 44px; }
+
+  /* Top: brand and the compact dashboard strip (cash, owed; issue #39 adds more here). */
+  .top { position: sticky; top: 0; z-index: 5; height: auto; min-height: 44px; flex-wrap: wrap; gap: 4px 14px; padding: 6px 12px; padding-top: max(6px, env(safe-area-inset-top)); }
+  .brand { font-size: 14px; }
+  .dash { display: flex; flex-wrap: wrap; gap: 2px 14px; flex: 1; justify-content: flex-end; font-size: 13px; }
+  .notice.on { top: auto; bottom: calc(118px + env(safe-area-inset-bottom)); max-width: calc(100vw - 24px); }
+
+  /* Bottom bar: clock and controls under the thumb. */
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; position: fixed; left: 0; right: 0; bottom: 0; z-index: 12; background: var(--panel); border-top: 1px solid var(--line); padding: 6px 10px; padding-bottom: max(6px, env(safe-area-inset-bottom)); box-shadow: 0 -2px 10px rgba(0,0,0,.08); }
+  .clock { min-width: 0; font-size: 14px; }
+  .speeds { gap: 4px; }
+  .speed { padding: 0 12px; font-size: 15px; }
+  .barbtn { display: inline-block; border: 1px solid var(--line); background: #fff; border-radius: 4px; padding: 0 14px; font-weight: 600; }
+  .barbtn.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .barbtn.primary-bar { display: none; }
+  .barbtn.primary-bar.on { display: inline-block; background: var(--accent); color: #fff; border-color: var(--accent); }
+
+  .layout { display: block; height: auto; min-height: 0; padding: 8px 12px 0; }
+  .left { width: auto; }
+  .floorwrap { overflow: hidden; }
+  .floorwrap svg { display: block; width: 100%; height: auto; }
+  footer { height: auto; flex-wrap: wrap; padding: 8px 12px; padding-bottom: calc(76px + env(safe-area-inset-bottom)); gap: 4px 10px; }
+  footer .keys { display: none; }
+  footer .tapkeys { display: block; width: 100%; }
+
+  /* Station and jobs panels: full-screen sheets with a Close button. */
+  .right { display: none; }
+  .right.sheet-open { display: block; position: fixed; inset: 0; z-index: 25; background: var(--bg); overflow-y: auto; padding: 0 10px 20px; -webkit-overflow-scrolling: touch; }
+  .right[data-sheet="station"] .sheet-jobs, .right[data-sheet="jobs"] .sheet-station { display: none; }
+  .sheethead { display: flex; align-items: center; justify-content: space-between; position: sticky; top: 0; z-index: 1; background: var(--bg); padding: 8px 2px; padding-top: max(8px, env(safe-area-inset-top)); font-size: 16px; }
+  .close { border: 1px solid var(--line); background: #fff; border-radius: 4px; padding: 0 16px; font-weight: 600; }
+  .panel { padding: 4px 10px 10px; }
+  .facts { grid-template-columns: 96px 1fr; }
+
+  /* Week review: full screen, tabs across the width, Floor hides it. */
+  /* Stacking on a phone: floor and bar < sheets < review < notices < tips. */
+  .overlay.open { z-index: 30; align-items: stretch; justify-content: stretch; background: var(--panel); }
+  .notice.on { z-index: 35; }
+  .review { width: 100%; height: 100%; height: 100dvh; border-radius: 0; box-shadow: none; }
+  .review > header { flex-wrap: wrap; gap: 8px; padding: 8px 12px; padding-top: max(8px, env(safe-area-inset-top)); }
+  .reviewtitle { flex: 1 1 auto; flex-direction: column; gap: 0; min-width: 0; }
+  .review h1 { font-size: 16px; }
+  .reviewacts { display: flex; gap: 6px; }
+  .hidefloor { display: inline-block; }
+  .review .primary { margin-left: 0; }
+  .review .tabs { order: 3; width: 100%; margin-left: 0; display: grid; grid-template-columns: repeat(3, 1fr); }
+  .tab { padding: 0 4px; }
+  kbd { display: none; }
+  .reviewbody { padding: 6px 12px calc(16px + env(safe-area-inset-bottom)); }
+  .cols { grid-template-columns: 1fr; gap: 4px; }
+  .tbl.narrow { width: 100%; min-width: 0; }
+
+  /* Quote desk: offers, then the cost buildup stacked one step per card, then the form. */
+  .quote { grid-template-columns: 1fr; gap: 8px; }
+  .offers { padding: 4px 0 2px; }
+  .offer { width: 100%; }
+  .quoteform { flex-wrap: wrap; gap: 10px; }
+  .quoteform label { display: flex; align-items: center; gap: 6px; }
+  .quoteform input { width: 110px; min-height: 44px; }
+
+  /* Wide tables become one card per row, each value beside its column heading (dom.ts stacked). */
+  .tbl.stack thead { display: none; }
+  .tbl.stack, .tbl.stack tbody, .tbl.stack tfoot, .tbl.stack tr { display: block; width: 100%; }
+  .tbl.stack tbody tr { border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; margin-bottom: 6px; background: var(--panel); }
+  .tbl.stack tbody tr.bn { border-color: var(--over); }
+  .tbl.stack td { display: block; border: 0; padding: 3px 0; text-align: right; overflow: hidden; }
+  .tbl.stack td::before { content: attr(data-label); float: left; color: var(--muted); padding-right: 12px; text-align: left; }
+  .tbl.stack td:first-child { text-align: left; font-weight: 600; }
+  .tbl.stack td:first-child::before { content: none; }
+  .tbl.stack tfoot td { display: block; padding: 4px 0; text-align: left; }
+  .tbl.stack tfoot td.num { text-align: left; }
+  .tbl.stack tfoot td:empty { display: none; }
+}
+
+/* Phone landscape: one row of controls, a shorter top strip. */
+@media (max-width: 1023px) and (orientation: landscape) {
+  .controls { flex-wrap: nowrap; }
+  .notice.on { bottom: calc(66px + env(safe-area-inset-bottom)); }
+  footer { padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
+  .top { position: static; }
+}
+
+/* Phone portrait: clock on its own line above the buttons. */
+@media (max-width: 1023px) and (orientation: portrait) {
+  .clock { width: 100%; text-align: center; font-size: 13px; }
+  .controls { gap: 6px 4px; }
+  .speeds { flex: 1 1 auto; min-width: 0; }
+  .speed { flex: 1 1 0; min-width: 44px; padding: 0; }
+  .barbtn { padding: 0 12px; }
+  footer { padding-bottom: calc(110px + env(safe-area-inset-bottom)); }
+}

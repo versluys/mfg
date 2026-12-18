@@ -1,4 +1,5 @@
 // Small DOM and SVG helpers, plus number formatting and the acronym glossary. No framework.
+import { isCompact } from './layout';
 
 type Child = Node | string | number | null | undefined | false;
 type Attr = string | number | boolean | EventListener | undefined | null;
@@ -89,4 +90,26 @@ export function annotate(text: string): DocumentFragment {
 /** A single explained term, for labels written in UI code. */
 export function term(key: string, label = key): HTMLElement {
   return h('abbr', { title: GLOSSARY[key] ?? '', tabindex: 0 }, label);
+}
+
+/**
+ * Copy each column heading onto its body cells as data-label, so a phone can show a wide table as
+ * one card per row with the heading beside each value (styles.css, .tbl.stack). Same numbers.
+ * On a phone the heading row is hidden, so a heading's explanation moves onto its cells, where a
+ * tap opens it (tips.ts).
+ */
+export function stacked(table: HTMLTableElement): HTMLTableElement {
+  const heads = Array.from(table.tHead?.rows[0]?.cells ?? []).map(c => ({ label: c.textContent ?? '', tip: c.getAttribute('title') }));
+  const compact = isCompact();
+  for (const body of Array.from(table.tBodies)) {
+    for (const row of Array.from(body.rows)) {
+      Array.from(row.cells).forEach((cell, i) => {
+        const hd = heads[i];
+        if (!hd?.label) return;
+        cell.dataset.label = hd.label;
+        if (compact && hd.tip && !cell.hasAttribute('title')) cell.setAttribute('title', `${hd.label}: ${hd.tip}`);
+      });
+    }
+  }
+  return table;
 }
