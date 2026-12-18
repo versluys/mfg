@@ -21,6 +21,23 @@ export interface HireOption {
   wagePerTurn: Usd;
 }
 
+/** A person by name (Eric, Dec 18). Names are invented; nobody here is a real person. */
+export interface CrewMember {
+  name: string;
+  /** What they do, for example "Machinist". */
+  role: string;
+  /** Years in the trade. Shown on the crew page. No rule reads it yet (design truth 5, issue #5). */
+  yearsExperience: number;
+  /** True for the owner, who is the player. */
+  owner?: boolean;
+}
+
+/** The people a shop starts with, by station, longest-serving first. One for each person in the crew. */
+export type StartingCrew = Record<StationId, CrewMember[]>;
+
+/** The people who can be hired, by the hire option's station, in the order they are hired. */
+export type HirePool = Record<StationId, CrewMember[]>;
+
 /** How a family's parts sit on a build plate. The route's print and furnace steps are derived from these. */
 export interface PlateNumbers {
   /** Parts nested on one build plate. Releasing a lot in whole plates avoids printing a part-empty plate. */

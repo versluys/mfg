@@ -20,7 +20,7 @@
 // plate). 316L and 17-4PH are two common stainless steels.
 
 import type { CustomerRecord, FamilyId, Job, JobOffer, PartFamily, RouteStep, StartingShop, Station } from '../shared/game';
-import type { CustomerProfile, HireOption, PlateNumbers, ScenarioSettings, StartingWages } from './types';
+import type { CustomerProfile, HireOption, HirePool, PlateNumbers, ScenarioSettings, StartingCrew, StartingWages } from './types';
 
 // ---------- Stations ----------
 
@@ -283,9 +283,10 @@ const familyNumbers = [manifoldNumbers, bracketNumbers, nozzleNumbers];
 
 // Generic descriptions, not company names (design section 8).
 const customers: CustomerRecord[] = [
-  { id: 'hydraulic', name: 'Hydraulic equipment builder', deliveryScore: 0.8 }, // tuning: design 7 new shop score
-  { id: 'industrial', name: 'Industrial equipment maker', deliveryScore: 0.8 }, // tuning: design 7 new shop score
-  { id: 'process', name: 'Process equipment maker', deliveryScore: 0.8 }, // tuning: design 7 new shop score
+  // Company names are invented (Eric, Dec 18; issue #65). No real companies (design 8).
+  { id: 'hydraulic', name: 'Vellmar Hydraulics', business: 'Hydraulic equipment builder', deliveryScore: 0.8 }, // tuning: design 7 new shop score
+  { id: 'industrial', name: 'Quillon Equipment Works', business: 'Industrial equipment maker', deliveryScore: 0.8 }, // tuning: design 7 new shop score
+  { id: 'process', name: 'Sedgerow Process Systems', business: 'Process equipment maker', deliveryScore: 0.8 }, // tuning: design 7 new shop score
 ];
 
 // Cadences are tighter than the options doc table (12 every 4, 24 every 3, 10 every 6). At the doc's
@@ -438,6 +439,51 @@ export const optionAHireOptions: HireOption[] = [
   { role: 'Machinist', station: 'mill', wagePerTurn: 1_700 }, // tuning: loaded weekly cost
   { role: 'Inspector', station: 'inspection', wagePerTurn: 1_600 }, // tuning: loaded weekly cost
 ];
+
+/**
+ * The people the shop starts with, by station (Eric, Dec 18; issue #65). Names are invented. Years of
+ * experience are flavor until yield reads them (design truth 5, issue #5).
+ */
+export const optionACrew: StartingCrew = {
+  bench: [{ name: 'Dale Pruitt', role: 'Technician', yearsExperience: 6 }], // tuning: years, flavor for now
+  mill: [{ name: 'Marta Kowalczyk', role: 'Machinist', yearsExperience: 14 }], // tuning: years, flavor for now
+  inspection: [{ name: 'You', role: 'Owner', yearsExperience: 0, owner: true }], // tuning: the owner is the player; years are not shown
+};
+
+/**
+ * The people who can be hired, by station, in the order they are hired: the same game always hires
+ * the same people. Seven for each role covers two full shifts on the first station and on a bought
+ * second one. Names are invented.
+ */
+export const optionAHirePool: HirePool = {
+  bench: [
+    { name: 'Luis Ferreira', role: 'Technician', yearsExperience: 3 }, // tuning: years, flavor for now
+    { name: 'Tanya Brooks', role: 'Technician', yearsExperience: 9 }, // tuning: years, flavor for now
+    { name: 'Kofi Mensah', role: 'Technician', yearsExperience: 1 }, // tuning: years, flavor for now
+    { name: 'Hannah Lindqvist', role: 'Technician', yearsExperience: 5 }, // tuning: years, flavor for now
+    { name: 'Darnell Price', role: 'Technician', yearsExperience: 12 }, // tuning: years, flavor for now
+    { name: 'Mei Tanaka', role: 'Technician', yearsExperience: 2 }, // tuning: years, flavor for now
+    { name: 'Owen Gallagher', role: 'Technician', yearsExperience: 7 }, // tuning: years, flavor for now
+  ],
+  mill: [
+    { name: 'Rosa Delgado', role: 'Machinist', yearsExperience: 11 }, // tuning: years, flavor for now
+    { name: 'Ivan Kolar', role: 'Machinist', yearsExperience: 22 }, // tuning: years, flavor for now
+    { name: 'Priya Nair', role: 'Machinist', yearsExperience: 4 }, // tuning: years, flavor for now
+    { name: 'Walt Brenner', role: 'Machinist', yearsExperience: 31 }, // tuning: years, flavor for now
+    { name: 'Jamal Whitfield', role: 'Machinist', yearsExperience: 8 }, // tuning: years, flavor for now
+    { name: 'Greta Holm', role: 'Machinist', yearsExperience: 16 }, // tuning: years, flavor for now
+    { name: 'Sam Okoye', role: 'Machinist', yearsExperience: 2 }, // tuning: years, flavor for now
+  ],
+  inspection: [
+    { name: 'Carol Jennings', role: 'Inspector', yearsExperience: 19 }, // tuning: years, flavor for now
+    { name: 'Diego Maldonado', role: 'Inspector', yearsExperience: 6 }, // tuning: years, flavor for now
+    { name: 'Nora Feldman', role: 'Inspector', yearsExperience: 27 }, // tuning: years, flavor for now
+    { name: 'Ben Achterberg', role: 'Inspector', yearsExperience: 3 }, // tuning: years, flavor for now
+    { name: 'Yuki Mori', role: 'Inspector', yearsExperience: 10 }, // tuning: years, flavor for now
+    { name: 'Aisha Rahman', role: 'Inspector', yearsExperience: 14 }, // tuning: years, flavor for now
+    { name: 'Pete Lindgren', role: 'Inspector', yearsExperience: 1 }, // tuning: years, flavor for now
+  ],
+};
 
 /** The accepted offers behind the opening book jobs, matched by id. Each job also carries its needDay. */
 export const optionAOpeningOffers: JobOffer[] = openingOffers;

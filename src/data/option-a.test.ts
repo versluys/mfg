@@ -6,8 +6,10 @@ import { describe, expect, it } from 'vitest';
 import type { StartingShop } from '../shared/game';
 import {
   optionA,
+  optionACrew,
   optionACustomerProfiles,
   optionAHireOptions,
+  optionAHirePool,
   optionAOpeningOffers,
   optionAPlates,
   optionASettings,
@@ -130,6 +132,37 @@ describe('Option A data', () => {
     // Per hour a second-shift hire is cheaper than overtime; overtime is for work that will not last.
     const mill = shop.stations.find((s) => s.id === 'mill')!;
     expect(second / mill.hoursPerTurn).toBeLessThan((machinist / mill.hoursPerTurn) * optionASettings.overtimeRate);
+  });
+
+  it('the crew by name (Eric, Dec 18): one named person for each starting person, and seven to hire for each role', () => {
+    for (const [station, n] of Object.entries(shop.crew)) {
+      expect(optionACrew[station]?.length ?? 0, `${station} starting people`).toBe(n);
+    }
+    expect(optionACrew.inspection![0]).toMatchObject({ owner: true });
+    for (const opt of optionAHireOptions) {
+      const pool = optionAHirePool[opt.station] ?? [];
+      expect(pool.length, `${opt.role} pool`).toBeGreaterThanOrEqual(7);
+      for (const p of pool) expect(p.role).toBe(opt.role);
+    }
+    const everyone = [...Object.values(optionACrew).flat(), ...Object.values(optionAHirePool).flat()];
+    const names = everyone.map((p) => p.name);
+    expect(new Set(names).size, 'names are unique').toBe(names.length);
+    for (const p of everyone) {
+      expect(p.name.trim().length).toBeGreaterThan(0);
+      expect(Number.isInteger(p.yearsExperience) && p.yearsExperience >= 0 && p.yearsExperience <= 45, `${p.name} years`).toBe(true);
+    }
+    // Only the owner is the owner, and nobody can hire another one.
+    expect(everyone.filter((p) => p.owner).length).toBe(1);
+  });
+
+  it('clients have company names (Eric, Dec 18), each with what the company makes beside it', () => {
+    const names = shop.customers.map((c) => c.name);
+    expect(new Set(names).size).toBe(names.length);
+    for (const c of shop.customers) {
+      expect(c.name.trim().length, `${c.id} name`).toBeGreaterThan(0);
+      expect(c.business?.trim().length ?? 0, `${c.id} business`).toBeGreaterThan(0);
+      expect(c.name).not.toBe(c.business);
+    }
   });
 
   it('opening book clears fixed costs and material, but the cash cushion is thin before net-30 receipts', () => {
