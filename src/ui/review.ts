@@ -7,7 +7,8 @@ import type { LedgerKind, ShopMove, Station, ShopView } from '../shared/game';
 import { cashTimeline } from './cash-timeline';
 import { annotate, h, num, pct, stacked, term, usd } from './dom';
 import { isCompact } from './layout';
-import { EMPTY_BOOK, emptyBook } from './panels';
+import { BN_TIP, EMPTY_BOOK, emptyBook } from './panels';
+import { shortName } from './palette';
 import { estimateQuote, weeklyHours } from './quote-math';
 
 type Submit = (m: ShopMove) => void;
@@ -57,6 +58,7 @@ function summary(view: ShopView): HTMLElement {
   const byKind = new Map<LedgerKind, number>();
   for (const e of view.ledger.filter(x => x.turn === last)) byKind.set(e.kind, (byKind.get(e.kind) ?? 0) + e.amount);
   const net = [...byKind.values()].reduce((a, b) => a + b, 0);
+  const hasForward = view.loads.some(l => l.forwardHours !== undefined);
   return h('div', { class: 'cols' },
     h('section', { class: 'col' },
       h('h2', {}, view.tick === 0 ? 'Opening position' : 'What happened'),
@@ -69,17 +71,19 @@ function summary(view: ShopView): HTMLElement {
     h('section', { class: 'col' },
       h('h2', {}, view.tick === 0 ? 'Stations' : 'Stations last week'),
       stacked(h('table', { class: 'tbl stack' },
-        h('thead', {}, h('tr', {}, h('th', {}, 'Station'), h('th', { class: 'num' }, 'Crew'), h('th', { class: 'num' }, 'Hours a week'), h('th', { class: 'num', title: 'Share of last week\u2019s available hours spent working' }, 'Busy last week'), h('th', { class: 'num' }, 'Queue now'), h('th', { class: 'num' }, 'Weeks of work'))),
+        h('thead', {}, h('tr', {}, h('th', {}, 'Station'), h('th', { class: 'num' }, 'Crew'), h('th', { class: 'num' }, 'Hours a week'), h('th', { class: 'num', title: 'Share of last week\u2019s available hours spent working' }, 'Busy last week'), h('th', { class: 'num' }, 'Waiting now'), hasForward ? h('th', { class: 'num', title: 'Work that lots already released will bring back to this station later' }, 'Coming back') : null, h('th', { class: 'num', title: 'Waiting now, plus coming back when shown, divided by hours a week' }, 'Weeks of work'))),
         h('tbody', {}, view.stations.map(st => {
           const l = view.loads.find(x => x.station === st.id);
           const cap = weeklyHours(view, st);
-          const weeks = cap ? (l?.queueHours ?? 0) / cap : 0;
+          const ahead = l?.forwardHours ?? l?.queueHours ?? 0;
+          const weeks = cap ? ahead / cap : 0;
           return h('tr', { class: view.bottleneck === st.id ? 'bn' : '' },
-            h('td', {}, annotate(st.name), view.bottleneck === st.id ? h('span', { class: 'pill', title: 'Largest queue relative to its weekly hours' }, 'Bottleneck') : null),
+            h('td', { title: st.name }, annotate(shortName(st.name)), view.bottleneck === st.id ? h('span', { class: 'pill', title: BN_TIP }, 'Bottleneck') : null),
             h('td', { class: 'num' }, st.needsOperator ? String(view.crew[st.id] ?? 0) : 'none needed'),
             h('td', { class: 'num' }, `${cap} h`),
             h('td', { class: 'num' }, pct(l?.utilization ?? 0)),
             h('td', { class: 'num' }, `${num(l?.queueHours ?? 0)} h`),
+            hasForward ? h('td', { class: 'num' }, `${num(Math.max(0, (l?.forwardHours ?? 0) - (l?.queueHours ?? 0)))} h`) : null,
             h('td', { class: `num${weeks > 1 ? ' over' : ''}` }, num(weeks, 2)));
         })))),
       h('h2', {}, last > 0 ? `Cash in week ${last}` : 'Cash'),
