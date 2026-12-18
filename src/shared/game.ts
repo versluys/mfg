@@ -123,6 +123,9 @@ export interface Job {
   promiseDay: Day;
   status: JobStatus;
   shippedDay?: Day;
+  /** Parts of this job scrapped so far (found defective and not reworkable). Scrap rate on screen is
+   *  scrappedParts divided by parts released. Optional until defects (#5) are built. */
+  scrappedParts?: number;
   /** Parts delivered that later turned out defective (escapes). Known only after the customer reports them. */
   escapesReported?: number;
 }
