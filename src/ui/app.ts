@@ -34,7 +34,7 @@ export function clockLabel(tick: number, short = false): string {
 export function mount(root: HTMLElement, game: GameSource): void {
   let speed: number = 1;
   let selected: string | null = null;
-  const rs: ReviewState = { tab: 'summary', offer: null, price: '', promise: '', answers: {}, crew: { letGo: null } };
+  const rs: ReviewState = { tab: 'summary', offer: null, price: '', promise: '', answers: {}, crew: { letGo: null }, board: { request: null, price: '', promise: '' } };
   /** Which panel is open as a full-screen sheet on a phone. Desktop shows both panels at once. */
   let sheet: 'station' | 'jobs' | null = null;
   /** On a phone the week review can be hidden to look at the floor; the clock stays stopped. */
@@ -202,7 +202,7 @@ export function mount(root: HTMLElement, game: GameSource): void {
   function renderReview(): void {
     const v = game.view();
     const keepFocus = document.activeElement?.id;
-    overlay.replaceChildren(review(v, rs, submit, m => game.preview(m), cont, renderReview, hideReview));
+    overlay.replaceChildren(review(v, rs, submit, m => game.preview(m), cont, renderReview, hideReview, (r, p, d) => game.priceBid(r, p, d)));
     overlay.classList.add('open');
     document.body.classList.toggle('noscroll', isCompact());
     const again = keepFocus ? document.getElementById(keepFocus) : null;

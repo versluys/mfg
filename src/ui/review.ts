@@ -1,11 +1,14 @@
-// The week review: the clock stops at the end of each week. Four tabs: what happened (numbers, no
+// The week review: the clock stops at the end of each week. Five tabs: what happened (numbers, no
 // advice), the quote desk (cost buildup from the shop's own hours, yield and queues, with the cash
-// timing of the job; quotes are sent here and answered at once), the crew (who works where, hiring,
+// timing of the job; quotes are sent here and answered at once), the board (requests from buyers who
+// do not know the shop, sealed bids, awards and selling; board.ts), the crew (who works where, hiring,
 // letting go and overtime; crew.ts), and upgrades (buying stations). The review also keeps
 // the shop's quote log and lists what customers owe. Continue resumes the clock. On a phone the review fills the
 // screen, the tabs span its width, a Floor button hides it to look at the shop, and wide tables
 // stack one row per card (styles.css, .tbl.stack).
 import type { LedgerKind, ShopMove, Station, ShopView } from '../shared/game';
+import { boardTab, type BoardTabState, type PriceBid } from './board';
+import { buildupTable } from './buildup';
 import { cashTimeline } from './cash-timeline';
 import { crewTab, type CrewTabState } from './crew';
 import { annotate, h, num, pct, stacked, term, usd } from './dom';
@@ -20,9 +23,9 @@ import { noteAnswers, owedRows, quoteRows, type QuoteAnswer } from './quotes';
 
 type Submit = (m: ShopMove) => void;
 type Preview = (m: ShopMove) => ShopView | string;
-export type ReviewTab = 'summary' | 'quote' | 'crew' | 'upgrades';
+export type ReviewTab = 'summary' | 'quote' | 'board' | 'crew' | 'upgrades';
 /** The tabs in order, each with its label and its key. */
-export const REVIEW_TABS: [ReviewTab, string, string][] = [['summary', 'What happened', 's'], ['quote', 'Quote desk', 'q'], ['crew', 'Crew', 'c'], ['upgrades', 'Upgrades', 'u']];
+export const REVIEW_TABS: [ReviewTab, string, string][] = [['summary', 'What happened', 's'], ['quote', 'Quote desk', 'q'], ['board', 'Board', 'b'], ['crew', 'Crew', 'c'], ['upgrades', 'Upgrades', 'u']];
 
 export interface ReviewState {
   tab: ReviewTab;
@@ -33,6 +36,8 @@ export interface ReviewState {
   answers: Record<string, QuoteAnswer>;
   /** The Crew tab's own state: who the player has asked to let go. */
   crew: CrewTabState;
+  /** The Board tab's own state: the request being bid on and what is typed in its form. */
+  board: BoardTabState;
 }
 
 const KIND_LABEL: Record<LedgerKind, string> = {
@@ -60,9 +65,12 @@ function shortNotice(view: ShopView, submit: Submit, preview: Preview): HTMLElem
     }));
 }
 
-export function review(view: ShopView, rs: ReviewState, submit: Submit, preview: Preview, onContinue: () => void, rerender: () => void, onHide: () => void): HTMLElement {
+export function review(view: ShopView, rs: ReviewState, submit: Submit, preview: Preview, onContinue: () => void, rerender: () => void, onHide: () => void, priceBid: PriceBid = () => null): HTMLElement {
   noteAnswers(view, rs.answers);
-  const tabBar = h('div', { class: 'tabs', role: 'tablist' }, REVIEW_TABS.map(([id, label, key]) =>
+  // A shop with no board has no Board tab.
+  const tabs = REVIEW_TABS.filter(([id]) => id !== 'board' || view.board !== undefined);
+  if (rs.tab === 'board' && view.board === undefined) rs.tab = 'summary';
+  const tabBar = h('div', { class: `tabs n${tabs.length}`, role: 'tablist' }, tabs.map(([id, label, key]) =>
     h('button', {
       type: 'button', role: 'tab', 'aria-selected': rs.tab === id ? 'true' : 'false', class: rs.tab === id ? 'tab on' : 'tab',
       title: `${label} (${key.toUpperCase()})`, onclick: () => { rs.tab = id; rs.crew.letGo = null; rerender(); },
@@ -70,6 +78,7 @@ export function review(view: ShopView, rs: ReviewState, submit: Submit, preview:
 
   const body = rs.tab === 'summary' ? h('div', {}, shortNotice(view, submit, preview), summary(view, rs))
     : rs.tab === 'quote' ? quoteDesk(view, rs, submit, rerender)
+      : rs.tab === 'board' ? boardTab(view, rs.board, submit, priceBid, rerender)
       : rs.tab === 'crew' ? crewTab(view, rs.crew, submit, preview, rerender)
         : upgrades(view, submit);
   const title = view.tick === 0 ? 'Week 1, before the clock starts' : `End of week ${view.turn - 1}`;
@@ -196,27 +205,7 @@ function quoteDesk(view: ShopView, rs: ReviewState, submit: Submit, rerender: ()
   const est = estimateQuote(view, offer.family, offer.quantity);
   if (!est) return h('div', { class: 'quote' }, answers, list, h('div', {}), log);
 
-  const table = stacked(h('table', { class: 'tbl buildup stack' },
-    h('thead', {}, h('tr', {},
-      h('th', {}, 'Step'), h('th', {}, 'Station'), h('th', { class: 'num', title: 'Expected parts reaching this step after earlier scrap' }, 'Parts in'),
-      h('th', { class: 'num' }, 'Hours'), h('th', { class: 'num', title: 'The station\u2019s weekly cost and its people\u2019s wages, divided by its weekly hours' }, '$ per h'), h('th', { class: 'num' }, 'Cost'),
-      h('th', { class: 'num', title: 'Days behind today\u2019s queue at this station' }, 'Wait d'), h('th', { class: 'num', title: 'Days of this station\u2019s hours the job uses' }, 'Work d'),
-      h('th', { class: 'num', title: 'Defect rate at light load with no recent setup. The sim raises it with load and changeovers.' }, 'Base defect'))),
-    h('tbody', {}, est.steps.map(st => h('tr', { class: view.bottleneck === st.station?.id ? 'bn' : '' },
-      h('td', {}, `${st.index + 1}. ${st.step.label ?? st.step.process}`),
-      h('td', {}, st.station ? annotate(st.station.name) : 'none'),
-      h('td', { class: 'num' }, num(st.partsIn)),
-      h('td', { class: 'num' }, num(st.hours + st.reworkHours), st.reworkHours ? h('span', { class: 'small muted', title: 'Includes expected rework hours' }, ` (${num(st.reworkHours)} rework)`) : null),
-      h('td', { class: 'num' }, usd(st.rate)),
-      h('td', { class: 'num' }, usd(st.cost)),
-      h('td', { class: `num${st.waitDays > 7 ? ' over' : ''}` }, num(st.waitDays)),
-      h('td', { class: 'num' }, num(st.workDays + st.outsideDays)),
-      h('td', { class: 'num' }, st.step.baseDefectRate ? `${pct(st.step.baseDefectRate)} ${st.step.onDefect}` : '')))),
-    h('tfoot', {},
-      h('tr', {}, h('td', { colspan: 5 }, `Material: ${est.startQty} parts started for ${est.quantity} good (expected yield ${pct(est.yieldShare)}) at ${usd(est.family.materialCostPerPart)}`), h('td', { class: 'num' }, usd(est.materialCost)), h('td', { colspan: 3 })),
-      h('tr', { class: 'total' }, h('td', { colspan: 5 }, 'Total cost'), h('td', { class: 'num' }, usd(est.totalCost)),
-        h('td', { colspan: 3, class: 'num' }, `${usd(est.costPerGoodPart)} per good part`)),
-      h('tr', {}, h('td', { colspan: 9 }, `Estimated ship day if released today: day ${est.shipDay} (needed day ${offer.needDay}). Waits use today\u2019s queues.`)))));
+  const table = buildupTable(view, est, offer.needDay);
 
   const result = h('div', { class: 'result' });
   const priceIn = h('input', { type: 'number', min: 0, step: 1, value: rs.price, id: 'qprice', 'aria-label': 'Price per part in dollars' });

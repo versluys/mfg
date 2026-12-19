@@ -1,7 +1,8 @@
 // The one place the UI gets game state from and sends moves to. It holds the sim state, steps it with
 // the sim's own step(), and applies moves through applyMove(). No game rules here.
 import { optionA } from '../data';
-import { applyMove, buildView, createGame, MoveError, step, type ShopMove, type ShopView, type SimState } from '../sim';
+import type { EvaluatedBid } from '../shared/game';
+import { applyMove, buildView, createGame, MoveError, priceBid, step, type ShopMove, type ShopView, type SimState } from '../sim';
 
 /** Seed used when the URL has no ?seed=. Any whole number replays the same game with the same moves. */
 export const DEFAULT_SEED = 1;
@@ -18,6 +19,11 @@ export interface GameSource {
    * say what a move does in facts and hold no rule. Returns the sim's reason if it would be rejected.
    */
   preview(move: ShopMove): ShopView | string;
+  /**
+   * A bid on an open board request as the buyer will price it today (design 5.2), in the sim's own
+   * arithmetic. Null when there is no such request. Nothing is sent.
+   */
+  priceBid(request: string, pricePerPart: number, promiseDay: number): EvaluatedBid | null;
 }
 
 /** The seed from a URL query string such as "?seed=42", or the default if it is missing or not a whole number. */
@@ -62,6 +68,9 @@ export function createSource(seed: number): GameSource {
         if (e instanceof MoveError) return e.message;
         throw e;
       }
+    },
+    priceBid(request: string, pricePerPart: number, promiseDay: number): EvaluatedBid | null {
+      return priceBid(state, request, pricePerPart, promiseDay);
     },
   };
 }
