@@ -86,4 +86,13 @@ export interface ScenarioSettings {
   secondShiftPremium: number;
   /** What an overtime hour pays, as a multiple of the person's own hourly rate. */
   overtimeRate: number;
+  /** How much a step's defect rate rises with how full its station is (design truth 5). A proposal for
+   *  Sim: the rate is the step's base rate times (1 + defectLoadRise x utilization), where utilization
+   *  is the share of the station's available hours it worked last week, 0 to 1. At 1 a station that
+   *  worked every available hour makes defects at twice its base rate. */
+  defectLoadRise: number;
+  /** How many times the usual defect rate the first lot after a changeover has (design truth 5). */
+  changeoverDefectFactor: number;
+  /** Days after delivery when a customer reports the defective parts it received. */
+  escapeReportDays: number;
 }
