@@ -4,7 +4,7 @@
 // costs, who the player can hire, and the build plate numbers behind each family's route.
 // Sim may read them as data. They are not rules.
 
-import type { CustomerId, FamilyId, StationId, Usd } from '../shared/game';
+import type { CustomerId, FamilyId, ProcessId, StationId, Usd } from '../shared/game';
 
 /**
  * Weekly loaded cost (wage, taxes, benefits) of each person in the starting crew, by station. Labor is
@@ -95,4 +95,88 @@ export interface ScenarioSettings {
   changeoverDefectFactor: number;
   /** Days after delivery when a customer reports the defective parts it received. */
   escapeReportDays: number;
+}
+
+// ---------- The board, first slice (Eric, Dec 18; design 5.7; issue #89) ----------
+
+/**
+ * A buyer: a company in the region that does not buy from the shop yet and posts its requests on the
+ * board. Its CustomerRecord is in the scenario's buyers list, not in the StartingShop's customers.
+ */
+export interface BuyerProfile {
+  customer: CustomerId;
+  family: FamilyId;
+  /** Turn of its first request, and turns between requests. */
+  firstRequestTurn: number;
+  everyTurns: number;
+  /** Typical parts per request. Sim may vary it within quantityRange. */
+  quantity: number;
+  quantityRange: [number, number];
+  /** Days from the request's turn to its need date. */
+  needAfterDays: number;
+  /** Week reviews a request stays open for bids before it closes (design 7, request open time). */
+  openTurns: number;
+  /** What a day past the need date costs this buyer. Printed in the request (design 5.2). */
+  dailyCostOfDelay: Usd;
+  /** The reach at which the shop sees this buyer's requests, 0 to 1. A proposal for Sim. */
+  knowsAt: number;
+  /** Once it is a client: the most it pays per part, and how it reacts to a poor record, as in CustomerProfile. */
+  maxPricePerPart: Usd;
+  priceSensitivity: number;
+  escapeCostsNextOrder: boolean;
+}
+
+/**
+ * Another shop in the region (design 5.3). It bids on buyers' requests by fixed rules. The player
+ * sees only its name, its processes and its delivery record.
+ */
+export interface RivalProfile {
+  id: string;
+  /** A description, not a company name (design 8). */
+  name: string;
+  processes: ProcessId[];
+  /** Part families it can make. It does not bid on any other. */
+  families: FamilyId[];
+  /** Hours a week of the process that limits it. */
+  capacityPerTurn: number;
+  /** Hours of that process one part takes it, by family. */
+  hoursPerPart: Record<FamilyId, number>;
+  /** Its price per part with an empty shop, by family. */
+  basePricePerPart: Record<FamilyId, Usd>;
+  /** How much its price rises as it fills: price = base x (1 + priceRise x utilization). */
+  priceRise: number;
+  /** Days of queue wait it quotes at 50% load. Wait grows with utilization u as u / (1 - u) (design 5.3). */
+  waitDaysAtHalf: number;
+  /** The share of its capacity its other customers take in a week: lowest and highest, drawn each week. */
+  otherWork: [number, number];
+  /** Chance a job ships by its promised day, 0 to 1. */
+  reliability: number;
+  /** Days late when it does not: fewest and most. */
+  lateDays: [number, number];
+  /** Its delivery record at the start. */
+  deliveryScore: number;
+}
+
+/** Numbers for the award rule, selling and earned growth. */
+export interface BoardSettings {
+  /** Risk markup = riskMarkup x (1 - delivery score) (design 5.2 and 7). */
+  riskMarkup: number;
+  /** A shop with no record starts here (design 7). */
+  newShopScore: number;
+  /** Jobs the shop's own record looks back over (design 7). */
+  scoreWindow: number;
+  /** Share of the region's buyers who know the shop at the start, 0 to 1. */
+  startReach: number;
+  /** What one hour of selling in a week adds, as a share of the buyers who do not know the shop yet. */
+  reachPerSellingHour: number;
+  /** Reach lost in a week with no selling. */
+  reachLostPerIdleWeek: number;
+  /** Earned: how a client's order size moves with its record. Size = 1 + earnedSize x (record - newShopScore), kept inside earnedSizeRange. */
+  earnedSize: number;
+  earnedSizeRange: [number, number];
+  /** Earned: a client with a record at or above this orders a week sooner; below earnedSlowerBelow, a week later. */
+  earnedSoonerAt: number;
+  earnedSlowerBelow: number;
+  /** Awards the shop keeps on its board screen. */
+  awardsKept: number;
 }
