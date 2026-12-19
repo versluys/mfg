@@ -103,14 +103,15 @@ export class Tracker {
   private fillRow(els: RowEls, row: TrackRow): void {
     const { job } = row;
     const due = row.daysLeft > 0 ? `${row.daysLeft} d left` : row.daysLeft === 0 ? 'due today' : `${-row.daysLeft} d past`;
-    const rk = `${job.status}|${row.daysLeft}|${row.stops.map(s => `${s.station?.id}${s.bottleneck ? '!' : ''}`).join(',')}`;
+    const rk = `${job.status}|${row.daysLeft}|${job.scrappedParts ?? 0}|${row.stops.map(s => `${s.station?.id}${s.bottleneck ? '!' : ''}`).join(',')}`;
     if (rk !== els.key) {
       els.key = rk;
       els.head.replaceChildren(
         h('span', { class: 'swatch', style: `background:${row.color}` }),
         h('strong', { class: 'tid' }, job.id),
         h('span', { class: 'tparts' }, row.parts),
-        h('span', { class: 'tdue' }, `promised day ${job.promiseDay}, `, h('span', { class: row.daysLeft < 0 ? 'over' : '' }, due)));
+        h('span', { class: 'tdue' }, `promised day ${job.promiseDay}, `, h('span', { class: row.daysLeft < 0 ? 'over' : '' }, due)),
+        ...(row.short ? [h('span', { class: 'tshort over' }, 'short, not shipped')] : []));
       els.stops.replaceChildren(...row.stops.map(s => h('button', {
         type: 'button', class: `tstop${s.low ? ' low' : ''}${s.bottleneck ? ' bn' : ''}`, style: `left:${pctLeft(s.x)}`,
         title: s.bottleneck ? `${s.full}. ${BN_TIP}` : s.full, 'aria-label': `${job.id}, ${s.full}${s.bottleneck ? ', the bottleneck' : ''}`,
@@ -133,14 +134,15 @@ export class Tracker {
       this.placeChip(chip, c, row.color);
     }
     for (const [id, chip] of els.chips) if (!live.has(id)) { chip.remove(); els.chips.delete(id); }
+    const scrapped = job.scrappedParts ?? 0;
     const words = row.released
-      ? summarize(row.chips)
+      ? summarize(row.chips) + (scrapped > 0 ? ` ${scrapped} scrapped.` : '') + (row.short ? ' The choice to ship short or remake is on the Jobs panel.' : '')
       : 'Won, not released yet.';
     els.note.textContent = words;
   }
 
   private placeChip(chip: HTMLElement, c: Chip, color: string): void {
-    chip.className = `tchip ${c.state}`;
+    chip.className = `tchip ${c.state}${c.rework ? ' rework' : ''}${c.makeup ? ' makeup' : ''}`;
     chip.style.left = pctLeft(c.x);
     chip.style.bottom = `${NAMES - 5 + c.level * CHIP_STEP}px`;
     const solid = c.state === 'work' || c.state === 'done';
@@ -161,14 +163,18 @@ export class Tracker {
       h('h3', {}, 'Shipped'),
       h('p', { class: 'ttotal' },
         `${t.shipped} job${t.shipped === 1 ? '' : 's'} shipped: ${t.onTime} on or before the promise, `,
-        h('span', { class: t.late > 0 ? 'over' : '' }, `${t.late} after`), `. Scrap: ${scrapAll}.`),
+        h('span', { class: t.late > 0 ? 'over' : '' }, `${t.late} after`), `. Scrap: ${scrapAll}.`,
+        t.shortJobs > 0 ? ` ${t.shortJobs} shipped short.` : '', t.escapes > 0 ? ` ${t.escapes} shipped part${t.escapes === 1 ? '' : 's'} reported defective.` : ''),
       stacked(h('table', { class: 'tbl stack trecord' },
         h('thead', {}, h('tr', {}, h('th', {}, 'Job'), h('th', { class: 'num' }, 'Shipped'), h('th', { class: 'num', title: 'The day it shipped against the day it was promised' }, 'Against promise'), h('th', { class: 'num', title: 'Parts scrapped of the parts the job started with' }, 'Scrap'), h('th', { class: 'num', title: 'Customers pay 30 days after the job ships' }, 'Payment'))),
         h('tbody', {}, rows.map(r => h('tr', {},
-          h('td', {}, h('span', { class: 'swatch', style: `background:${r.color}` }), ` ${r.job.id} `, h('span', { class: 'small muted' }, `${r.parts}, ${r.customer}`)),
+          h('td', {}, h('span', { class: 'swatch', style: `background:${r.color}` }), ` ${r.job.id} `, h('span', { class: 'small muted' }, `${r.parts}, ${r.customer}`),
+            r.shipped < r.ordered ? h('span', { class: 'small over shortship' }, ` shipped ${r.shipped} of ${r.ordered}`) : null),
           h('td', { class: 'num' }, `day ${r.shippedDay}`),
           h('td', { class: `num${r.againstPromise > 0 ? ' over' : ''}` }, againstText(r.againstPromise), h('br'), h('span', { class: 'small muted' }, `promised day ${r.job.promiseDay}`)),
-          h('td', { class: 'num' }, r.scrapped === null ? 'no data yet' : `${r.scrapped} of ${r.started}`),
+          h('td', { class: 'num' }, r.scrapped === null ? 'no data yet' : `${r.scrapped} of ${r.started}`,
+            r.reworked > 0 ? h('span', { class: 'small muted recline' }, `${r.reworked} reworked`) : null,
+            r.escapes > 0 ? h('span', { class: 'small over recline' }, `${r.escapes} reported defective`) : null),
           h('td', { class: 'num' }, r.paid ? `paid${r.amount === null ? '' : ` ${usd(r.amount)}`}` : r.dueDay === null ? '' : `${r.amount === null ? '' : `${usd(r.amount)} `}due day ${r.dueDay}`)))))));
   }
 }

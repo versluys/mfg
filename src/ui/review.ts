@@ -11,6 +11,8 @@ import { crewTab, type CrewTabState } from './crew';
 import { annotate, h, num, pct, stacked, term, usd } from './dom';
 import { isCompact } from './layout';
 import { crewText } from './load';
+import { choiceBox } from './short';
+import { shortJobs, shortText } from './short-model';
 import { BN_TIP, EMPTY_BOOK, emptyBook } from './panels';
 import { partsNoun, shortName } from './palette';
 import { estimateQuote, weeklyHours } from './quote-math';
@@ -43,6 +45,21 @@ function chartWidth(): number {
   return isCompact() ? Math.max(300, Math.min(1090, window.innerWidth - 28)) : 1090;
 }
 
+/** Jobs that scrap left short, each with the choice it is waiting for (Eric, Dec 18). */
+function shortNotice(view: ShopView, submit: Submit, preview: Preview): HTMLElement | null {
+  const jobs = shortJobs(view);
+  if (jobs.length === 0) return null;
+  return h('section', { class: 'shortnote', role: 'status' },
+    h('h2', {}, jobs.length === 1 ? 'A job is short and has not shipped' : `${jobs.length} jobs are short and have not shipped`),
+    jobs.map(job => {
+      const cust = view.customers.find(c => c.id === job.customer)?.name ?? job.customer;
+      const left = job.promiseDay - view.day;
+      return h('div', { class: 'shortrow' },
+        h('p', {}, h('strong', {}, job.id), ` for ${cust}, promised day ${job.promiseDay} (${left >= 0 ? `${left} d left` : `${-left} d past`}). ${shortText(view, job)}`),
+        choiceBox(view, job, submit, preview));
+    }));
+}
+
 export function review(view: ShopView, rs: ReviewState, submit: Submit, preview: Preview, onContinue: () => void, rerender: () => void, onHide: () => void): HTMLElement {
   noteAnswers(view, rs.answers);
   const tabBar = h('div', { class: 'tabs', role: 'tablist' }, REVIEW_TABS.map(([id, label, key]) =>
@@ -51,7 +68,7 @@ export function review(view: ShopView, rs: ReviewState, submit: Submit, preview:
       title: `${label} (${key.toUpperCase()})`, onclick: () => { rs.tab = id; rs.crew.letGo = null; rerender(); },
     }, label, h('kbd', {}, key.toUpperCase()))));
 
-  const body = rs.tab === 'summary' ? summary(view, rs)
+  const body = rs.tab === 'summary' ? h('div', {}, shortNotice(view, submit, preview), summary(view, rs))
     : rs.tab === 'quote' ? quoteDesk(view, rs, submit, rerender)
       : rs.tab === 'crew' ? crewTab(view, rs.crew, submit, preview, rerender)
         : upgrades(view, submit);

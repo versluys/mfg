@@ -373,6 +373,18 @@ footer .tapkeys { display: none; }
 .otlist .otrow { border-top: 1px solid var(--rule); padding: 6px 0 4px; }
 .otlist .otrow .otbox { margin-top: 2px; }
 .hud .otbox { border-top: 1px solid var(--rule); padding-top: 6px; margin-top: 6px; }
+/* A job with scrap (issue #78): the choice to ship short or remake, with what each does beside it. */
+.choices { display: grid; gap: 6px; margin-top: 6px; }
+.choice { display: flex; align-items: flex-start; gap: 8px; }
+.choice .mini { flex: none; }
+tr.shortjob td { background: var(--sel); }
+.shortnote { border-left: 3px solid var(--red); background: var(--sel); padding: 8px 12px; margin: 10px 0 4px; }
+.shortnote h2 { margin-top: 0; }
+.shortrow p { margin: 4px 0; }
+.tshort { margin-left: 8px; font-weight: 600; }
+.tchip.rework { border-style: dashed; }
+.tchip.makeup { border-style: double; border-width: 3px; }
+.recline { display: block; }
 /* The Crew tab (issue #69): a roster for each station, with hiring and overtime beside it. */
 .crewtotals { margin: 10px 0 4px; }
 .crewgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 28px; align-items: start; }

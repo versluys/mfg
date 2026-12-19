@@ -19,7 +19,7 @@ export function weekCash(view: ShopView): { inn: number; out: number } {
 /** Jobs still to ship, closest to their need day first. */
 export function openJobs(view: ShopView): Job[] {
   return view.jobs
-    .filter(j => j.status === 'won' || j.status === 'released')
+    .filter(j => j.status === 'won' || j.status === 'released' || j.status === 'short')
     .sort((a, b) => (a.needDay ?? a.promiseDay) - (b.needDay ?? b.promiseDay));
 }
 
@@ -58,16 +58,20 @@ export class ScrapWeek {
   }
 }
 
-const RELEASED = new Set(['released', 'shipped', 'paid']);
+const RELEASED = new Set(['released', 'short', 'shipped', 'paid']);
 
+/** True once the sim reports scrap: a job carries a count, or the shop has a yield record. */
 function hasScrapData(view: ShopView): boolean {
-  return view.jobs.some(j => j.scrappedParts !== undefined);
+  return view.yield !== undefined || view.jobs.some(j => j.scrappedParts !== undefined);
 }
 
-function jobScrap(job: Job): string {
-  if (job.scrappedParts === undefined) return 'no data yet';
+function jobScrap(job: Job, known: boolean): string {
   if (!RELEASED.has(job.status)) return 'not released';
-  return `${job.scrappedParts} of ${job.quantity}, ${pct(job.scrappedParts / job.quantity)}`;
+  // With a yield record, a job with no count has had no scrap found; without one, nothing is known.
+  if (job.scrappedParts === undefined && !known) return 'no data yet';
+  const started = job.quantity + (job.remadeParts ?? 0);
+  const n = job.scrappedParts ?? 0;
+  return `${n} of ${started}, ${pct(started ? n / started : 0)}`;
 }
 
 export function dashboardKey(view: ShopView): string {
@@ -81,7 +85,7 @@ export function dashboard(view: ShopView, scrap: ScrapWeek): HTMLElement {
   const bn = bottleneckInfo(view);
   const owed = view.receivables.reduce((a, r) => a + r.amount, 0);
   const released = view.jobs.filter(j => RELEASED.has(j.status));
-  const relParts = released.reduce((a, j) => a + j.quantity, 0);
+  const relParts = released.reduce((a, j) => a + j.quantity + (j.remadeParts ?? 0), 0);
   const scrapped = released.reduce((a, j) => a + (j.scrappedParts ?? 0), 0);
 
   const jobs = openJobs(view);
@@ -94,7 +98,7 @@ export function dashboard(view: ShopView, scrap: ScrapWeek): HTMLElement {
       h('td', { class: `num${d !== null && d < 0 ? ' over' : ''}` }, needText(d)),
       h('td', { class: 'num' }, j.needDay !== undefined && j.promiseDay !== j.needDay ? `day ${j.promiseDay}` : ''),
       // Per-job scrap shows once the sim reports it; until then the shop line says there is no data.
-      hasScrapData(view) ? h('td', { class: 'num' }, jobScrap(j)) : null);
+      hasScrapData(view) ? h('td', { class: 'num' }, jobScrap(j, view.yield !== undefined)) : null);
   });
 
   return h('section', { class: 'panel dashbox', 'aria-label': 'Dashboard' },
@@ -132,8 +136,11 @@ export function dashStrip(view: ShopView): HTMLElement[] {
   const bn = bottleneckInfo(view);
   const first = openJobs(view)[0];
   const d = first ? daysToNeed(view, first) : null;
+  const short = view.jobs.filter(j => j.status === 'short').length;
   return [
     h('span', { class: 'ds' }, h('b', { class: `num${view.cash < 0 ? ' over' : ''}` }, usd(view.cash)), h('small', {}, ' cash')),
+    // A job short at the dock waits for the player; say so where a phone shows it without opening anything.
+    short > 0 ? h('span', { class: 'ds over' }, `${short} job${short === 1 ? '' : 's'} short`) : null,
     h('span', { class: 'ds' }, h('small', {}, `wk ${view.turn} in `), h('span', { class: 'num' }, usd(wk.inn)), h('small', {}, ' out '), h('span', { class: 'num' }, usd(wk.out))),
     h('span', { class: `ds${bn ? ' over' : ''}` }, h('small', {}, 'bottleneck '), bn ? `${bn.name}${bn.weeks !== null ? ` ${num(bn.weeks, 1)} wk` : ''}` : 'none'),
     first ? h('span', { class: `ds${d !== null && d < 0 ? ' over' : ''}` }, h('span', { class: 'swatch', style: `background:${familyColor(view, first.family)}` }), ` ${first.id} `, needText(d)) : null,

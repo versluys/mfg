@@ -6,8 +6,11 @@ import { jobColor, partsNoun, shortName } from './palette';
 import { crewText } from './load';
 import { overtimeKey, overtimeSwitch } from './overtime';
 import { rateOf, weeklyHours } from './quote-math';
+import { choiceBox } from './short';
+import { shortText } from './short-model';
 
 type Submit = (m: ShopMove) => void;
+type Preview = (m: ShopMove) => ShopView | string;
 
 /** True when the game has no jobs and no offers at all, so there is nothing to release or quote. */
 export function emptyBook(view: ShopView): boolean {
@@ -108,10 +111,10 @@ export function inspector(view: ShopView, id: string | null, submit: Submit): HT
 }
 
 export function jobsKey(view: ShopView): string {
-  return view.jobs.map(j => `${j.id}:${j.status}`).join(',') + '|' + view.lots.map(l => `${l.id}@${l.station}`).join(',') + `|${view.day}`;
+  return view.jobs.map(j => `${j.id}:${j.status}:${j.scrappedParts ?? 0}:${j.remadeParts ?? 0}`).join(',') + '|' + view.lots.map(l => `${l.id}@${l.station}`).join(',') + `|${view.day}`;
 }
 
-export function jobsPanel(view: ShopView, submit: Submit): HTMLElement {
+export function jobsPanel(view: ShopView, submit: Submit, preview: Preview): HTMLElement {
   const open = view.jobs.filter(j => j.status !== 'paid' && j.status !== 'lost' && j.status !== 'quoted');
   const rows = open.map(job => {
     const fam = view.families.find(f => f.id === job.family);
@@ -123,6 +126,10 @@ export function jobsPanel(view: ShopView, submit: Submit): HTMLElement {
       where = `shipped day ${job.shippedDay}` + (owed ? `. ${cust} owes ${usd(owed.amount)}, due day ${owed.dueDay}` : '');
     }
     else if (job.status === 'won') where = releaseBox(view, job.id, submit);
+    else if (job.status === 'short') {
+      // Scrap left it short: it waits for the player (Eric, Dec 18).
+      where = h('div', {}, h('span', { class: 'over' }, 'Short. '), shortText(view, job), choiceBox(view, job, submit, preview));
+    }
     else {
       const steps = fam?.route.length ?? 0;
       // Lots at the same place and step are counted together.
@@ -135,11 +142,16 @@ export function jobsPanel(view: ShopView, submit: Submit): HTMLElement {
         g.parts += l.quantity; g.lots += 1;
         groups.set(key, g);
       }
-      where = [...groups.values()].map(g => `${g.parts} ${g.text}${g.lots > 1 ? ` (${g.lots} lots)` : ''}`).join('; ');
+      const text = [...groups.values()].map(g => `${g.parts} ${g.text}${g.lots > 1 ? ` (${g.lots} lots)` : ''}`).join('; ');
+      const scrapped = job.scrappedParts ?? 0;
+      // Scrap found so far, and the choice to remake it before the rest is done.
+      const box = scrapped > 0 ? choiceBox(view, job, submit, preview) : null;
+      where = scrapped > 0 ? h('div', {}, `${text}. ${scrapped} scrapped so far.`, box) : text;
     }
     const left = job.promiseDay - view.day;
+    const short = job.status === 'short';
     const due = job.status === 'shipped' ? '' : left > 0 ? `${left} d left` : left === 0 ? 'due today' : `${-left} d past`;
-    return h('tr', {},
+    return h('tr', { class: short ? 'shortjob' : '' },
       h('td', { class: 'nowrap' }, h('span', { class: 'swatch', style: `background:${jobColor(view, job.id)}` }), ` ${job.id}`),
       h('td', {}, `${job.quantity} ${partsNoun(fam, job.quantity)}`),
       h('td', { class: 'num' }, `day ${job.promiseDay}`, h('br'), h('span', { class: left < 0 && job.status !== 'shipped' ? 'small over' : 'small muted' }, due)),
