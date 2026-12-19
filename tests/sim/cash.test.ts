@@ -332,7 +332,8 @@ describe('Option A, the real starting shop', () => {
     const plates = Object.fromEntries(optionA.families.map(f => [f.id, f.partsPerPlate!]));
     for (const o of s.offers) expect(o.quantity % plates[o.family]!).toBe(0);
     const next = run(s);
-    expect(next.offers.map(o => o.customer)).toEqual(['hydraulic', 'industrial', 'process']);
+    // The billet client's first request comes with the second week.
+    expect(next.offers.map(o => o.customer)).toEqual(['hydraulic', 'industrial', 'process', 'fluidpower']);
   });
 
   it('pays the technician and the machinist every week, and the owner nothing', () => {

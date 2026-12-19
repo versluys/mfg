@@ -70,7 +70,9 @@ export function stationState(view: ShopView, st: Station): StationState {
     return { text: inWork ? 'cycle running' : canLoadAt(view, view.tick) ? 'empty' : 'empty, loads when someone is in', working: inWork };
   }
   if (!st.needsOperator) return { text: inWork ? 'running unattended' : 'idle, unattended', working: inWork && hoursAvailable(st, view.tick) > 0 };
-  if ((view.crew[st.id] ?? 0) === 0) return { text: 'no crew', working: false };
+  // A station with no people of its own (the bandsaw) has a crew when the station it borrows from has one.
+  const crewAt = st.crewFrom ?? st.id;
+  if ((view.crew[crewAt] ?? 0) === 0) return { text: 'no crew', working: false };
   const shift = shiftNow(view, st);
   if (shift === null) return { text: 'off shift', working: false, staffed: false };
   const name = shift === 'day' ? 'on shift' : shift === 'second' ? 'second shift' : 'overtime';
@@ -136,6 +138,11 @@ export function weeksText(weeks: number | null): string {
 /** A station's people in words, by shift: "1 on days, 1 on the second shift". From the view's labor. */
 export function crewText(view: ShopView, st: Station): string {
   if (!st.needsOperator) return 'runs unattended';
+  if (st.crewFrom !== undefined) {
+    // No people of its own: say whose people run it.
+    const host = view.stations.find(x => x.id === st.crewFrom);
+    return `run by the ${host ? shortName(host.name).toLowerCase() : st.crewFrom}'s people, one at a time`.replace('one at a time', (st.peoplePerShift ?? 1) === 1 ? 'one at a time' : `${st.peoplePerShift} at a time`);
+  }
   const lab = view.labor?.find(l => l.station === st.id);
   const crew = view.crew[st.id] ?? 0;
   if (!lab) return `${crew} ${crew === 1 ? 'person' : 'people'}`;

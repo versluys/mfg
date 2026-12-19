@@ -20,11 +20,13 @@ const slot = (x0: number, y0: number, x1: number, y1: number, h: number, pad: [n
 /**
  * Places by process. The first is where the starting machine stands; any others are for machines
  * bought later. The front row, left to right, is print, bench, machining; the back row is the
- * furnace and inspection, with the dock on the open right-hand side.
+ * bandsaw, the furnace and inspection, with the dock on the open right-hand side.
  */
 const SLOTS: Record<string, Slot[]> = {
   print: [slot(0.8, 5.6, 3.3, 8.1, 1.6, [0.8, 8.4, 3.3, 9.2]), slot(0.8, 1.3, 3.3, 3.8, 1.6, [0.8, 4.1, 3.3, 4.9])],
   bench: [slot(5.2, 5.0, 8.2, 6.5, 0.7, [5.2, 6.8, 8.2, 7.6]), slot(4.4, 1.5, 6.9, 2.9, 0.7, [4.4, 3.1, 6.9, 3.8])],
+  // The bandsaw (Eric, Dec 18): behind the bench it shares its people with, beside the furnace it follows.
+  saw: [slot(7.05, 1.3, 8.05, 2.5, 0.9, [7.05, 2.7, 8.05, 3.4])],
   'stress-relief': [slot(9.2, 1.2, 10.8, 2.8, 1.3, [8.2, 1.2, 9.0, 2.8])],
   machining: [slot(10.2, 5.6, 12.7, 7.6, 1.2, [10.2, 7.9, 12.7, 8.7])],
   inspection: [slot(11.5, 1.4, 12.8, 2.8, 0.7, [10.95, 3.0, 12.4, 3.8])],
@@ -50,6 +52,13 @@ const LEGS: Record<string, Pt[]> = {
   'print>bench': [[3.3, 6.85], [4.2, 6.85], [4.2, 5.75], [5.2, 5.75]],
   'bench>stress-relief': [[7.4, 5.0], [7.4, 3.7], [9.6, 3.7], [9.6, 2.8]],
   'stress-relief>bench': [[10.4, 2.8], [10.4, 4.2], [7.9, 4.2], [7.9, 5.0]],
+  // Printed plates go from the furnace to the saw to be cut off, then up to the bench.
+  'stress-relief>saw': [[10.4, 2.8], [10.4, 4.2], [8.6, 4.2], [8.6, 3.05], [8.05, 3.05]],
+  'saw>bench': [[7.9, 3.4], [7.9, 5.0]],
+  // Bar comes in by the door, is cut into blanks at the saw, and goes to the mill.
+  // It goes round the front of the printer, the only way past it that no machine hides.
+  'in>saw': [[0, 7.2], [0.4, 7.2], [0.4, 9.6], [3.85, 9.6], [3.85, 4.2], [7.2, 4.2], [7.2, 3.4]],
+  'saw>machining': [[7.9, 3.4], [7.9, 4.2], [9.6, 4.2], [9.6, 5.9], [10.2, 5.9]],
   'bench>machining': [[8.2, 5.75], [10.2, 5.75]],
   'machining>inspection': [[12.7, 6.6], [13.4, 6.6], [13.4, 3.4], [12.6, 3.4], [12.6, 2.8]],
   'inspection>dock': [[12.8, 2.1], [13.05, 2.1]],

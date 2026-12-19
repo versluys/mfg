@@ -34,7 +34,9 @@ describe('laneModel', () => {
     expect(bench.weeks).toBeCloseTo((load?.forwardHours ?? 0) / 40, 6);
     // Little is waiting at the bench this hour; most of its load is still on its way back.
     expect(bench.back).toBeGreaterThan(bench.queue * 5);
-    expect(bench.weeks).toBeGreaterThan(2);
+    // The technician also runs the bandsaw: bench and saw together are about two weeks of that person's hours.
+    const saw = laneModel(v, st(v, 'saw'));
+    expect((bench.queue + bench.back + saw.queue + saw.back) / 40).toBeGreaterThan(1.9);
   });
 
   it('makes the bottleneck the longest lane', () => {
@@ -54,6 +56,20 @@ describe('laneModel', () => {
       const firstWaiting = m.blocks.findIndex(b => !b.inWork);
       if (firstWaiting >= 0) expect(m.blocks.slice(firstWaiting).some(b => b.inWork), s.id).toBe(false);
     }
+  });
+
+  it('the bandsaw, with no people of its own, follows the bench\u2019s crew and shift', () => {
+    const g = createSource(1);
+    const v0 = g.view();
+    const saw = st(v0, 'saw');
+    // Week 1 review, Monday 00:00: the technician is not in yet.
+    expect(stationState(v0, saw)).toMatchObject({ text: 'off shift', working: false });
+    expect(crewText(v0, saw)).toBe("run by the technician bench's people, one at a time");
+    expect(laneModel(v0, saw).cap).toBe(40);
+    // With nobody at the bench, the saw has no crew either.
+    const empty: ShopView = { ...v0, crew: { ...v0.crew, bench: 0 }, labor: v0.labor!.map(l => (l.station === 'bench' ? { ...l, dayShift: 0, secondShift: 0, wagesPerTurn: 0 } : l)) };
+    expect(stationState(empty, saw).text).toBe('no crew');
+    expect(laneModel(empty, saw).cap).toBe(0);
   });
 
   it('says there is no crew when work waits at a station nobody runs', () => {
@@ -153,7 +169,7 @@ describe('names and figures', () => {
   const v = createSource(1).view();
 
   it('gives each Option A station a one-word tag', () => {
-    expect(v.stations.map(s => stationLabel(s, true))).toEqual(['Printer', 'Furnace', 'Bench', 'Mill', 'Inspection']);
+    expect(v.stations.map(s => stationLabel(s, true))).toEqual(['Printer', 'Furnace', 'Bandsaw', 'Bench', 'Mill', 'Inspection']);
     expect(stationLabel(st(v, 'bench'))).toBe('Technician bench');
   });
 

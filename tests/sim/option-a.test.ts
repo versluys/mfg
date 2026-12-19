@@ -75,18 +75,24 @@ describe('Option A, 4 weeks, two bracket plates and one manifold plate released 
     expect(s.phase).toBe('week-review');
   });
 
-  it('the bench is fully used by week 4 while the printer has hours to spare', () => {
-    // Before issue #25 the bench hit 1.0 in week 2. With the furnace loaded only on the day shift, a plate
-    // that leaves depowder after 16:00 waits for the next morning (or Monday), so the bench is starved
-    // for part of weeks 2 and 3 (0.80 and 0.95) and only runs full from week 4.
-    expect(util[1]!.bench).toBeCloseTo(0.8, 6);
-    expect(util[3]!.bench).toBe(1);
+  it('the technician is fully used from week 3 while the printer has hours to spare', () => {
+    // The technician works the bench and the bandsaw (issue #77), so their hours are the two together:
+    // each has 40 h available with one person, and what they work adds up to that person's week.
+    // With the furnace loaded only on the day shift, a plate that leaves depowder after 16:00 waits for
+    // the next morning (or Monday), so the technician is starved for part of week 2 (33 of 40 h) and
+    // runs full from week 3.
+    const technician = (w: number): number => util[w]!.bench! + util[w]!.saw!;
+    expect(technician(1)).toBeCloseTo(0.825, 6);
+    expect(technician(2)).toBeCloseTo(1, 6);
+    expect(technician(3)).toBeCloseTo(1, 6);
+    // Most of it is at the bench; the saw takes a few hours a week.
+    for (let w = 0; w < WEEKS; w++) expect(util[w]!.saw).toBeLessThan(0.2);
     for (let w = 0; w < WEEKS; w++) expect(util[w]!.printer).toBeLessThan(1);
   });
 
   it('the furnace runs in clock time: cycle hours over 168, well under a quarter of the week', () => {
-    // Week 1: one 10 h load. Week 2: three loads (30 h). Weeks 3 and 4: two loads each (20 h).
-    expect(util.map(u => u.furnace)).toEqual([10 / 168, 30 / 168, 20 / 168, 20 / 168].map(x => Math.round(x * 1e6) / 1e6));
+    // Week 1: one 10 h load. Weeks 2 and 3: three loads each (30 h). Week 4: one load.
+    expect(util.map(u => u.furnace)).toEqual([10 / 168, 30 / 168, 30 / 168, 10 / 168].map(x => Math.round(x * 1e6) / 1e6));
   });
 
   it('work piles up at the bench and the bottleneck label says so (issue #30)', () => {

@@ -51,6 +51,15 @@ export function stationFor(view: ShopView, process: string): Station | null {
 export function weeklyHours(view: ShopView, st: Station): number {
   if (st.kind === 'outside') return 0;
   if (!st.needsOperator) return st.hoursPerTurn;
+  if (st.crewFrom !== undefined) {
+    // No people of its own (the bandsaw): the hours it could work if the other station's people gave
+    // it all their time, as many of them at once as it has room for.
+    const hostLab = view.labor?.find(l => l.station === st.crewFrom);
+    if (!hostLab) return 0;
+    const room = st.peoplePerShift ?? Infinity;
+    const overtime = (view.overtime?.[st.crewFrom] ?? 0) / SHIFT_DAYS;
+    return st.hoursPerTurn * (Math.min(room, hostLab.dayShift) + Math.min(room, hostLab.secondShift)) * (1 + overtime);
+  }
   const lab = view.labor?.find(l => l.station === st.id);
   const people = lab ? lab.dayShift + lab.secondShift : Math.max(0, view.crew[st.id] ?? 0);
   const overtime = lab ? (view.overtime?.[st.id] ?? 0) / SHIFT_DAYS : 0;
@@ -66,7 +75,15 @@ export function weeklyCost(view: ShopView, st: Station): number {
 /** Station cost per hour it can work: weekly cost, wages included, over weekly hours. */
 export function rateOf(view: ShopView, st: Station | null): number {
   const hours = st ? weeklyHours(view, st) : 0;
-  return st && hours > 0 ? weeklyCost(view, st) / hours : 0;
+  if (!st || hours <= 0) return 0;
+  const own = weeklyCost(view, st) / hours;
+  if (st.crewFrom === undefined) return own;
+  // An hour here is an hour of the other station's people: their cost an hour, plus this machine's own.
+  const host = view.stations.find(x => x.id === st.crewFrom);
+  const hostLab = view.labor?.find(l => l.station === st.crewFrom);
+  const hostHours = host ? weeklyHours(view, host) : 0;
+  const people = hostLab && hostHours > 0 ? (hostLab.wagesPerTurn + hostLab.overtimePerDay * (view.overtime?.[st.crewFrom] ?? 0)) / hostHours : 0;
+  return own + people;
 }
 
 export function estimateQuote(view: ShopView, familyId: string, quantity: number): QuoteEstimate | null {
