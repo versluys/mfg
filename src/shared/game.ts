@@ -59,6 +59,12 @@ export interface Station {
    *  cannot be hired. Ignored by stations that need no operator. Optional until the data fills it;
    *  without it every person works the day shift, as before. */
   peoplePerShift?: number;
+  /** This station has no people of its own: the people of the named station work it, and an hour they
+   *  spend here is an hour they do not spend there (Eric, Dec 18: the bandsaw is its own station, run
+   *  by the bench's technicians). Hiring, letting go, overtime and wages all belong to the named
+   *  station; `crew` and `labor` hold no entry for this one. peoplePerShift still limits how many can
+   *  work here at once. Only for stations that need an operator. */
+  crewFrom?: StationId;
   /** Price to buy one more of this station during the game. */
   purchasePrice?: Usd;
   /** Fixed cost per turn whether or not it runs (lease, power, maintenance). */
@@ -115,7 +121,12 @@ export interface JobOffer {
   expiresTurn: Turn;
 }
 
-export type JobStatus = 'quoted' | 'won' | 'lost' | 'released' | 'shipped' | 'paid';
+/**
+ * 'short' (Eric, Dec 18): every lot of the job is through its route and scrap has left fewer good
+ * parts than the customer ordered. The job waits at the dock until the player ships it short or
+ * remakes the missing parts. Nothing ships short by itself.
+ */
+export type JobStatus = 'quoted' | 'won' | 'lost' | 'released' | 'short' | 'shipped' | 'paid';
 
 export interface Job {
   id: JobId;
@@ -134,6 +145,12 @@ export interface Job {
   scrappedParts?: number;
   /** Parts delivered that later turned out defective (escapes). Known only after the customer reports them. */
   escapesReported?: number;
+  /** Parts sent back through earlier steps so far because an inspection found a defect that can be fixed. */
+  reworkedParts?: number;
+  /** Parts released again as make-up lots to replace scrap (the 'remake' move). They count as parts released. */
+  remadeParts?: number;
+  /** Parts that actually shipped. Less than quantity when the job shipped short. Set when it ships. */
+  shippedQuantity?: number;
 }
 
 /** A group of parts from one job moving through the route together. */
@@ -150,6 +167,29 @@ export interface Lot {
   /** True while the station is working on this lot. Only waiting lots can be reordered.
    *  Optional until the sim fills it. */
   inWork?: boolean;
+  /** True for parts going back through earlier steps to fix a defect an inspection found. */
+  rework?: boolean;
+  /** True for a make-up lot, released to replace parts of its job that were scrapped. */
+  makeup?: boolean;
+}
+
+/**
+ * What the shop knows about its own yield for one part family: what its inspections found and what
+ * customers reported. It never counts a defect nobody has found, so it flatters a shop that inspects
+ * little until the customers report back.
+ */
+export interface FamilyYield {
+  family: FamilyId;
+  /** Parts released to the floor, make-up parts included. */
+  started: number;
+  /** Parts found defective and scrapped. */
+  scrapped: number;
+  /** Parts sent back for rework. A part reworked twice counts twice. */
+  reworked: number;
+  /** Parts shipped to customers. */
+  shipped: number;
+  /** Shipped parts a customer has reported defective. */
+  escapesReported: number;
 }
 
 export interface CustomerRecord {
@@ -162,7 +202,8 @@ export interface CustomerRecord {
   deliveryScore: number;
 }
 
-export type LedgerKind = 'material' | 'station' | 'labor' | 'outside' | 'receipt' | 'purchase' | 'hire';
+/** 'credit' is money given back to a customer for delivered parts it reported defective. */
+export type LedgerKind = 'material' | 'station' | 'labor' | 'outside' | 'receipt' | 'purchase' | 'hire' | 'credit';
 
 export interface LedgerEntry {
   turn: Turn;
@@ -251,7 +292,7 @@ export interface Person {
 export type ClockPhase = 'running' | 'week-review';
 
 /** Which moves are accepted in which phase. Moves outside their phase are rejected by the sim. */
-export const MOVES_ANY_TIME = ['release', 'set-sampling', 'reorder-queue', 'set-overtime'] as const;
+export const MOVES_ANY_TIME = ['release', 'set-sampling', 'reorder-queue', 'set-overtime', 'remake', 'ship-short'] as const;
 export const MOVES_IN_REVIEW = ['quote', 'buy-station', 'hire-operator', 'let-go', 'end-turn'] as const;
 
 /**
@@ -291,6 +332,9 @@ export interface ShopView {
   labor?: StationLabor[];
   /** Everyone on the payroll, by name, in the order they joined. Optional until the sim fills it. */
   people?: Person[];
+  /** The shop's own record of its yield, one entry per part family it has released. Optional until
+   *  the sim fills it. */
+  yield?: FamilyYield[];
   /** Plain-language account of what happened last turn, with numbers. No advice. */
   lastTurnEvents: string[];
 }
@@ -299,7 +343,7 @@ export interface ShopView {
  * The sim's full state. Only src/sim/ reads the hidden fields. Same seed plus the same move log
  * reproduces it exactly.
  */
-export interface ShopState extends Omit<ShopView, 'offers' | 'loads' | 'bottleneck' | 'labor' | 'people' | 'lastTurnEvents'> {
+export interface ShopState extends Omit<ShopView, 'offers' | 'loads' | 'bottleneck' | 'labor' | 'people' | 'yield' | 'lastTurnEvents'> {
   offers: JobOffer[];
   /** Defective parts in each lot that no inspection has found yet. */
   hiddenDefects: Record<LotId, number>;
@@ -348,6 +392,13 @@ export type ShopMove =
   /** Switch a station's weekend overtime (Eric, Dec 18: on and off with the workload, in place of a
    *  hire). Accepted while the clock runs. Overtime hours are paid at the overtime rate. */
   | { type: 'set-overtime'; station: StationId; days: OvertimeDays }
+  /** Release a make-up lot for the parts of a job that have been scrapped and not yet replaced (Eric,
+   *  Dec 18: the player chooses between remaking and shipping short). Material is bought again. Allowed
+   *  as soon as the scrap is known, while the clock runs or in review. */
+  | { type: 'remake'; job: JobId }
+  /** Ship a job that is 'short' with the good parts it has. The customer is invoiced for the parts
+   *  that ship. Refused unless the job's status is 'short'. */
+  | { type: 'ship-short'; job: JobId }
   | { type: 'end-turn' };
 
 // ===== Phase 2: the network (design section 5) =====

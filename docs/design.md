@@ -60,6 +60,27 @@ The player's shop as a flow of material through stations.
   - The longest-serving people at a station hold its day shift. If a day-shift person leaves and someone is on the second shift there, the longest-serving second-shift person moves to days and loses the premium.
   - Years of experience are shown and do nothing yet. Truth 5 says quality moves with the operator, so experience belongs with yield (issue #5).
   - A new hire is the next name on the scenario's list for that role, with no draw, so the same game always hires the same people.
+- **Scrap, rework and escapes (Eric, Dec 18: "scrap isn't a factor yet and needs to be").** Yield as a flow, above, is built now (issue #5). When scrap leaves a job with fewer good parts than the customer ordered, Eric decided: "I need to have the choice to do either option." The player ships it short or remakes the missing parts.
+
+  The Lead's reading where Eric's words stop, each open to his correction:
+  - A defect is made when a lot finishes a step and stays hidden until an inspection step looks at the part. Inspection looks at the share of parts the player has set and finds its catch rate of the defects among them.
+  - A found defect is scrapped or reworked, as the step that made it says. Scrap leaves the lot. Rework goes back to an earlier step as its own lot, uses that capacity again, and can pick up a new defect on the way.
+  - The defect rate of a step rises with how full its station is and after a changeover. Years of experience and overtime do not move it yet (questions 5 and 7).
+  - A job ships by itself only when it has every part ordered. One that finishes short waits at the dock with the status "short" until the player chooses.
+  - **Ship short:** the good parts ship, the customer is invoiced for those, and the delivery counts against the record like a late one.
+  - **Remake:** a make-up lot for the missing parts is released, material is bought again, and the job ships when it comes through. It can be chosen as soon as the scrap is known, before the rest of the job is finished. A make-up lot can scrap too.
+  - A job ships once. No partial shipments.
+  - A defect no inspection found ships. The customer finds it some days after delivery and reports it. Each reported part is credited back at its price, and the delivery counts against the record from then on.
+  - Releasing extra parts on purpose to cover expected scrap is not built. Asked Dec 18, not decided.
+- **The bandsaw and billet work (Eric, Dec 18).** "What about bringing in work that isn't print/HT/machine/inspect but is billet machine inspect?" And: "billet is cut from bar on the bandsaw. We should have a bandsaw station that upgrades to an EDM in the future." (EDM is electrical discharge machining: a wire cuts with sparks and no cutting force, slowly.)
+
+  The Lead's reading where Eric's words stop, each open to his correction:
+  - The bandsaw is its own station with its own queue. Cutting printed parts off the plate moves there from the bench, and bar is cut into blanks there.
+  - The bandsaw has no people of its own. The bench's technicians run it, one at a time, and an hour at the saw is an hour not at the bench. This is the first shared labor in the game (section 5.6, assumption 2).
+  - A billet part family is cut from bar, machined and inspected. It never touches the printer or the furnace, so it loads the saw, the mill and inspection.
+  - Bar is bought when the job is released, like powder. Billet jobs release by part count, not in plates.
+  - One new client buys billet parts. The three starting clients keep buying printed parts.
+  - The upgrade to wire EDM is not built. The station is set up so a later upgrade can replace it.
 - **Clients have company names (Eric, Dec 18).** Each scripted customer has an invented company name and, beside it, what the company makes. No real companies (section 8).
 
 ## 5. Network (Phase 2)
@@ -114,9 +135,26 @@ An outside shop's capability is claimed, assessed (after an audit that costs tim
 These are modeling choices, not observations from a real shop. Each is open to change if play shows it teaches something false.
 
 1. **The bottleneck mechanism.** The printer runs unattended around the clock; every post-processing step runs on one 40-hour shift. That ratio, not a script, is what makes post-processing the bottleneck in Option A.
-2. **Labor is per station.** Each person is the capacity of one station (bench 40 h, mill 40 h, owner inspection 15 h in Option A). People do not move to where work piles up. Shared labor is a later contract change if play calls for it. Since Dec 18 a person beyond a station's room per shift adds a second shift, not more hours in the day (section 4, shifts and overtime).
+2. **Labor is per station.** Each person is the capacity of one station (bench 40 h, mill 40 h, owner inspection 15 h in Option A). People do not move to where work piles up. The one exception since Dec 18 is the bandsaw, which the bench's people run (section 4). Since Dec 18 a person beyond a station's room per shift adds a second shift, not more hours in the day (section 4, shifts and overtime).
 3. **Defect rates rise with load and changeovers**, from invented base rates. No published source gives these for the starting cast.
 4. **Cost-share sources do not prove time-share.** Published figures put post-processing at roughly a quarter to two fifths of metal printed part cost. The game's time ratios are invented to fit that, not derived from it.
+
+## 5.7 The board, first slice (Eric, Dec 18)
+
+Eric, Dec 18: "How do I increase demand, find new customers, and start to scale up operations?" Asked how demand should grow, he chose: "Pull the phase 2 board forward. Sales and earned are both on the table."
+
+The first slice is the part of the board that answers that question: new buyers, competing shops, and the two ways a shop gets more work. Everything else in section 5 waits for later slices.
+
+The Lead's reading, each line open to Eric's correction:
+
+- **Clients and buyers.** A client is a company that already buys from the shop and sends it offers directly, as now. A buyer is a company in the region that does not. Buyers post requests for quote on the board.
+- **Bidding.** The player bids a price and a promise date on a board request. AI shops bid on it too. Bids are sealed. The request closes at a stated week review and the award follows the evaluated price rule of section 5.2.
+- **The award notice** names the winner and shows the three parts of the evaluated price for the winner's bid and for the player's: bid price, cost of delay, and risk markup. A real buyer rarely shows a losing bidder that much. The game shows it so the player can say why a bid was lost (the Phase 2 exit).
+- **Finding new customers.** A buyer whose board job the shop delivers on time, in full and without a reported escape becomes a client and starts sending offers directly.
+- **Earned.** A client orders more often and in larger quantities as its delivery record with the shop rises above the starting 0.80, and less as it falls. The record also sets the risk markup on every board bid, so a good record wins at a higher price.
+- **Sold.** The owner can spend hours each week selling. Those hours come out of the owner's hours at inspection. Selling raises the shop's reach: the share of the region's buyers who know the shop exists and whose requests it sees. Reach falls slowly in weeks with no selling. To sell more without inspecting less, the owner hires an inspector.
+- **AI shops** in this slice only bid on buyer requests. Each has one to three processes, weekly capacity, a queue, a base price that rises as it fills, a promise date that grows as u / (1 - u), and a reliability that sets how late it actually delivers. It declines above 95% load. The player never sees a queue, only bids won and lost and each shop's delivery record.
+- **Not in this slice:** process requests, buying a step from another shop, selling spare hours, evidence tiers and qualification, regional gaps. The fixed outside stand-in stays.
 
 ## 6. Data model
 
@@ -152,3 +190,8 @@ Process windows, multiplayer, physics-grade simulation, branded machines or real
 5. What does sustained overtime cost besides pay? With no other cost, overtime beats hiring in every case.
 6. The owner is paid nothing at inspection. Does the owner work overtime, and is it free?
 7. Should letting a person go cost anything (severance, notice), and should a person with more years work faster or scrap less?
+8. May the player release extra parts on purpose to cover expected scrap?
+9. Should a short shipment hurt the delivery record as much as a late one?
+10. Should the award notice show the winner's price, or only that the bid was lost and on which of the three parts?
+11. Does selling take only the owner's hours, or can a hired person sell?
+12. Floor space (roadmap Phase 3; Eric, Dec 18: "real estate room to scale"): how much floor does the starting building have, what does each station take, and what does more space cost?

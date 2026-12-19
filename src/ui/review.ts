@@ -35,7 +35,7 @@ export interface ReviewState {
 
 const KIND_LABEL: Record<LedgerKind, string> = {
   material: 'Material', station: 'Stations and rent', labor: 'Labor', outside: 'Outside processes',
-  receipt: 'Customer payments', purchase: 'Equipment bought', hire: 'Hiring',
+  receipt: 'Customer payments', purchase: 'Equipment bought', hire: 'Hiring', credit: 'Credits to customers',
 };
 
 /** Width for the cash timeline: the review's full width on desktop, the screen width on a phone. */
