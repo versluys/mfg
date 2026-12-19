@@ -40,8 +40,18 @@ export interface Station {
   kind: StationKind;
   /** The process this station runs; route steps name a process, not a station. */
   process: ProcessId;
-  /** Hours the station can work per turn (one week). Zero for outside processes. */
+  /** Hours the station can work per turn (one week). Zero for outside processes. For a station the
+   *  owner works part time this is the owner's hours there, until someone is hired (see below). */
   hoursPerTurn: number;
+  /**
+   * Hours a week a hired person works this station, when that differs from the owner's (Eric,
+   * Dec 19: a hired inspector works 40 hours and takes the day shift so the owner can go and sell).
+   * Set only on a station the owner works part time. When the first person is hired there, that
+   * person takes the day shift, the owner steps off the station, and hoursPerTurn becomes this
+   * number. When the last hired person is let go, the owner steps back on and hoursPerTurn is the
+   * owner's hours again.
+   */
+  hiredHoursPerTurn?: number;
   /** Hours lost on a changeover. */
   setupHours: number;
   /** What counts as a changeover: a new part family, or only a new material (a powder change on a printer).
@@ -341,9 +351,11 @@ export interface RivalShop {
 export interface Selling {
   /** Hours a week the owner spends selling, set by the player. */
   hoursPerWeek: number;
-  /** The station those hours come out of: the one the owner works. Null if the shop has no owner. */
+  /** The station those hours come out of: the one the owner works. Null if the shop has no owner,
+   *  or while a hired person runs the owner's station: selling then takes no station hours. */
   station: StationId | null;
-  /** The most hours that can go to selling: the owner's hours at that station. */
+  /** The most hours that can go to selling: the owner's own hours a week (Eric, Dec 19: capped at
+   *  those hours whether or not someone is hired to run the owner's station). */
   maxHours: number;
   /** Share of the region's buyers who know the shop, 0 to 1. */
   reach: number;
@@ -430,6 +442,9 @@ export interface Person {
   sinceTurn: Turn;
   /** True for the owner, who is paid nothing and cannot be let go. */
   owner?: boolean;
+  /** True for the owner while a hired person runs the owner's station: on no shift, working no
+   *  station hours. `station` still names the station the owner would go back to. */
+  off?: boolean;
 }
 
 /**
