@@ -194,3 +194,4 @@ Process windows, multiplayer, physics-grade simulation, branded machines or real
 9. Should a short shipment hurt the delivery record as much as a late one?
 10. Should the award notice show the winner's price, or only that the bid was lost and on which of the three parts?
 11. Does selling take only the owner's hours, or can a hired person sell?
+12. Floor space (roadmap Phase 3; Eric, Dec 18: "real estate room to scale"): how much floor does the starting building have, what does each station take, and what does more space cost?

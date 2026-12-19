@@ -41,6 +41,8 @@ The region of AI shops (design section 5).
 ## Phase 3: Growth and the 3D shop
 
 - Make or buy: bring steps in-house to close a regional gap. Furnace batching. Second sourcing.
+- Floor space (Eric, Dec 18: "real estate room to scale"): the building has only so much floor. Every station takes some of it, so a second mill or printer needs room before it needs money, and growing past the building means leasing more space or moving. Not designed yet.
+- The bandsaw upgrades to wire EDM (Eric, Dec 18). EDM is electrical discharge machining: a wire cuts with sparks and no cutting force, slowly.
 - Free-camera 3D shop view. The 3D / Art agent activates here.
 
 ## Out
