@@ -269,13 +269,67 @@ record lost = starting record - record now, never below 0
 
 At sensitivity 0.5, a record that has fallen from 0.80 to 0.72 lowers a $100 maximum to $96. A record above its start does not raise the maximum; the data describes only a drop. Open offers from that customer move with its record too. `escapeCostsNextOrder` is not used until issue #5.
 
+## 8b. The board: requests, bids, awards, and how demand grows (design 5.2, 5.3, 5.7; issue #90)
+
+The first slice of the board (Eric, Dec 18). A scenario with no board data has no board: no board fields in the view, every company visible, the two board moves refused, and clients' orders exactly as section 8a says. The rule is `src/sim/board.ts`; the numbers are the Designer's (`optionABoard`, `optionABuyers`, `optionABuyerProfiles`, `optionARivals`).
+
+**Who is who.** A *client* sends its offers to the shop directly (section 8a). A *buyer* does not know the shop: it posts a *request* on the board and several shops bid. Buyers are in `ShopState.customers` from the start with `buyer: true`; the view lists a buyer only once the shop has seen one of its requests.
+
+**Requests.** Each buyer posts on its own cadence (`firstRequestTurn`, `everyTurns`), with one seeded draw for quantity (whole plates where the family has one). A request states the part, quantity, need day, what a late day costs the buyer, and when the award is made (`closingTurn = turn posted + openTurns`; the award is made as that turn's review opens, at the end of week `closingTurn - 1`, so the last review to bid at is the one before). Ids are `r-1`, `r-2`, ... in posting order.
+
+**Reach (sold).** Reach is a number from 0 to 1. The shop sees a request when its reach is at or above the buyer's `knowsAt`. `set-selling { hours }` (week review only, a whole number from 0 to the owner's station's weekly hours) sets the owner's selling hours. At each week review:
+
+```
+with selling hours   reach = reach + hours x reachPerSellingHour x (1 - reach)
+with none            reach = reach - reachLostPerIdleWeek, never below the starting reach
+```
+
+The hours are the owner's and are not worked at the owner's station: the owner's day shift there is that much shorter each day (5 of 15 h sold makes a 3 h day a 2 h day), in the hours the station gets, in `weeklyCapacity`, and in `stationHoursFor` when the roster carries `selling`. A request posted while its buyer was out of reach is seen later if reach rises while it is still open. The floor at the starting reach is the Sim's choice and is open for Eric (PR for #90).
+
+**Bids.** `bid { request, pricePerPart, promiseDay }` (week review only) on a request that is open and seen. Price above zero, promise a whole day not before today. A second bid on the same request replaces the first. Bids are sealed: the view carries the shop's own open bids and nobody else's.
+
+**The other shops (design 5.3).** Each has a weekly capacity in hours, a share of it taken by its other customers (drawn again each week inside `otherWork`), and the board work it has won and not yet worked off. Its load is `u = min(0.99, other work + committed hours / capacity)`. On a request for a part it makes:
+
+```
+above 95% load       no bid
+price per part       = round(base price x (1 + priceRise x u))
+promise day          = today + ceil(hours / capacity x 7) + round(waitDaysAtHalf x u / (1 - u))
+```
+
+So a fuller shop bids dearer and later, and the wait grows without limit near full (truth 8). A shop that wins adds the job's hours to its committed work and works them off week by week. One draw against its `reliability` decides whether the job ships by its promise; a late one ships `lateDays` later. When the job ships its record moves by the same window rule as the shop's. None of this state is in the view: the player sees a shop's name, processes and record only.
+
+**Awards (design 5.2).** At the review where a request closes, every bid is priced by the rule:
+
+```
+evaluated = bid + days promised past the need date x daily cost of delay + bid x riskMarkup x (1 - record)
+```
+
+`bid` is price per part times quantity. The lowest evaluated price wins; a dead tie goes to the shop. `priceBid(state, request, pricePerPart, promiseDay)` gives the screens the shop's bid as the buyer will price it today, with the shop's record and the scenario's risk markup, so they hold no rule; `evaluateBid` is the bare rule. If the shop wins, a `Job` with the request's id is recorded as `won` at the bid's price and promise, and from there it is a job like any other. The award notice (`ShopView.awards`, newest first, the last `awardsKept`) carries the winner, the winning bid and the shop's own bid, each in the rule's three parts. It is kept only for requests the shop had seen. Order at the review: the other shops' week, then awards, then reach, then new requests. So a request is never first shown and awarded in the same review.
+
+The design has no reserve price: if no other shop bids, any bid of the shop's wins. That is open for Eric (PR for #90).
+
+**The shop's own record.** `ShopView.deliveryScore` is the share of the shop's last `scoreWindow` jobs, for any customer, that shipped by the promise, in full, with no defect reported since; missing ones count at `newShopScore` (0.80). It is the record the award rule prices the shop's bids with. Each customer's own record (section 8a) still sets that customer's maximum price and order size.
+
+**Found.** A board job delivered on time and in full to a buyer starts a wait of `escapeReportDays`. If the buyer has reported no defect in it by the day after, the buyer becomes a client: `buyer` is cleared, its open requests and the shop's bids on them are withdrawn, and from the next week it sends offers directly on the buyer profile's cadence, quantity, need and maximum price. A late or short delivery, or an escape reported in time, does not make a client; the buyer stays on the board.
+
+**Earned.** In a scenario with a board, each client's orders move with its own record:
+
+```
+order size = drawn quantity x (1 + earnedSize x (record - newShopScore)), kept inside earnedSizeRange, in whole plates
+next order = a week sooner when the record is at or above earnedSoonerAt, a week later below earnedSlowerBelow
+```
+
+At the starting record both are exactly the profile's own, so a game with no deliveries yet plays as before.
+
+**Randomness.** The board draws from its own stream (`BoardState.rngState`, seeded from the game's seed), so adding a board does not change any draw the rest of the game makes, and the game's own stream is the same with or without one.
+
 ## 9. The player's view
 
-`buildView(state)` builds the view field by field. It never carries hidden defects, hidden escapes, the RNG state, a customer's maximum price, the scenario's customer profiles, the scenario's list of people to hire, the payroll's own bookkeeping (who was paid through which week), `lastFamily`, the move log or the sim's flow and office bookkeeping. What the shop's own people cost is the player's to know: `labor` gives, for each crewed station, the people on each shift, the weekly wages, the cost of one overtime day and the shift and wage of the next hire (absent when both shifts are full or the scenario has nobody to hire). `overtime` gives the switch for each station. `lastTurnEvents` is a plain account of what happened since the clock last resumed: lots released, sent out, back, finished, jobs shipped and paid, quotes answered, offers posted and closed, and at each week boundary each station's hours worked, work waiting, the fixed costs, wages, cash and what customers owe. No advice.
+`buildView(state)` builds the view field by field. With a board (section 8b) it adds the requests the shop has seen, its own open bids, award notices, the other shops by name, processes and record, selling and reach, and the shop's own record; it never carries another shop's load, capacity, prices, reliability or unshipped jobs, a request the shop has not seen, a buyer it has not seen, or a buyer's `knowsAt`. It never carries hidden defects, hidden escapes, the RNG state, a customer's maximum price, the scenario's customer profiles, the scenario's list of people to hire, the payroll's own bookkeeping (who was paid through which week), `lastFamily`, the move log or the sim's flow and office bookkeeping. What the shop's own people cost is the player's to know: `labor` gives, for each crewed station, the people on each shift, the weekly wages, the cost of one overtime day and the shift and wage of the next hire (absent when both shifts are full or the scenario has nobody to hire). `overtime` gives the switch for each station. `lastTurnEvents` is a plain account of what happened since the clock last resumed: lots released, sent out, back, finished, jobs shipped and paid, quotes answered, offers posted and closed, and at each week boundary each station's hours worked, work waiting, the fixed costs, wages, cash and what customers owe. No advice.
 
 ## 10. Randomness
 
-All draws go through `src/sim/rng.ts` (mulberry32). `nextRandom(state)` is the pure step used with `ShopState.rngState`, so a saved game resumes the same sequence. The only draws so far are offer quantities, one per offer in profile order (section 8a); yield and inspection (issue #5) will add more.
+All draws go through `src/sim/rng.ts` (mulberry32). `nextRandom(state)` is the pure step used with `ShopState.rngState`, so a saved game resumes the same sequence. The only draws so far are offer quantities, one per offer in profile order (section 8a); yield and inspection (issue #5) will add more. The board has a stream of its own (section 8b).
 
 ## 11. Not yet in the contract (requests for the Lead)
 
@@ -296,6 +350,7 @@ And these in `SimState.office` (issue #6):
 - `rules.crew` and `rules.hirePool`: the scenario's names (issue #65). Both are optional, so a test shop's rules need neither.
 - `deliveries` and `startScore`: each customer's last 10 deliveries and the record it started with.
 - `nextOffer`: offer id counter (`j-1`, `j-2`, ...; a won job keeps its offer's id).
+- `board` (issue #90, only in a scenario with board data): the board's own RNG state, every open request with whether the shop has seen it, the shop's sealed bids, award notices, each other shop's private state (committed hours, this week's other work, its deliveries and record, jobs not yet shipped), reach and selling hours, the buyers the shop has seen, the shop's own last deliveries, board jobs waiting to make a client, the profiles of buyers who became clients, and each client's next order week. `rules.board` holds the scenario's board data.
 
 **Request for the Lead: scenario data has no place in the contract.** `StartingShop` carries the opening position only, and the UI calls `createGame(optionA, seed)`. So that the played game has wages and offers without a contract or UI change, `createGame(start, seed, rules?)` looks the data up by the StartingShop object (`src/sim/scenario.ts`): `optionA` gets Option A's wages, hire options, customer profiles and payment terms from `src/data/`; any other StartingShop, including a copy of `optionA` with different jobs, gets none unless the caller passes `rules`. `replay` takes the same optional argument. A cleaner home is a field on `StartingShop` or a scenario object the UI passes in.
 

@@ -1,7 +1,7 @@
 // Small test shops for the sim's unit tests. Owned by the Sim agent.
 // Every number here is a test value chosen to make a rule visible, not game data. The real starting
 // shop comes from src/data/ (Designer, issue #13).
-import type { CustomerProfile } from '../../src/data/types';
+import type { BoardSettings, BuyerProfile, CustomerProfile, RivalProfile } from '../../src/data/types';
 import type { Job, PartFamily, RouteStep, StartingShop, Station } from '../../src/shared/game';
 import type { ScenarioRules } from '../../src/sim/index';
 
@@ -245,3 +245,96 @@ export function sawShop(jobs: { family: 'cut' | 'filed' | 'block'; quantity: num
     jobs: jobs.map((j, i) => wonJob(`W${i + 1}`, j.family, j.quantity)),
   };
 }
+
+/**
+ * A one-bench shop for the board (issue #90). The owner works the bench, 40 h a week, a widget an hour.
+ * No defects, so every delivery is clean unless it is late.
+ */
+export function boardShop(): StartingShop {
+  const widget: PartFamily = { id: 'widget', name: 'Widget', materialCostPerPart: 20, route: [stepAt('bench', 1)] };
+  return {
+    cash: 20_000,
+    stations: [station({ id: 'bench', name: 'Bench', process: 'bench', kind: 'bench', peoplePerShift: 1 })],
+    crew: { bench: 1 },
+    overheadPerTurn: 0,
+    families: [widget],
+    customers: [],
+    offers: [],
+    jobs: [],
+  };
+}
+
+export const boardSettings = (o: Partial<BoardSettings> = {}): BoardSettings => ({
+  riskMarkup: 0.5,
+  newShopScore: 0.8,
+  scoreWindow: 10,
+  startReach: 0.5,
+  reachPerSellingHour: 0.01,
+  reachLostPerIdleWeek: 0.05,
+  earnedSize: 2.5,
+  earnedSizeRange: [0.5, 1.5],
+  earnedSoonerAt: 0.9,
+  earnedSlowerBelow: 0.7,
+  awardsKept: 3,
+  ...o,
+});
+
+/** A buyer of 20 widgets every 2 weeks from the start, needed in 28 days, bids open for 2 reviews, $50 a late day. */
+export const buyerOf = (o: Partial<BuyerProfile> = {}): BuyerProfile => ({
+  customer: 'B1',
+  family: 'widget',
+  firstRequestTurn: 0,
+  everyTurns: 2,
+  quantity: 20,
+  quantityRange: [20, 20],
+  needAfterDays: 28,
+  openTurns: 2,
+  dailyCostOfDelay: 50,
+  knowsAt: 0.5,
+  maxPricePerPart: 110,
+  priceSensitivity: 0,
+  escapeCostsNextOrder: false,
+  ...o,
+});
+
+/**
+ * Another shop with nothing left to chance: its other work is a fixed share of its hours and it always
+ * ships on time. $100 a widget when empty, 50% dearer when full, 1 h a widget on 100 h a week.
+ */
+export const rivalOf = (o: Partial<RivalProfile> = {}): RivalProfile => ({
+  id: 'R1',
+  name: 'Other shop',
+  processes: ['bench'],
+  families: ['widget'],
+  capacityPerTurn: 100,
+  hoursPerPart: { widget: 1 },
+  basePricePerPart: { widget: 100 },
+  priceRise: 0.5,
+  waitDaysAtHalf: 4,
+  otherWork: [0.5, 0.5],
+  reliability: 0.999999,
+  lateDays: [5, 5],
+  deliveryScore: 0.8,
+  ...o,
+});
+
+/** Rules for boardShop: the owner at the bench, unpaid, and a board with one buyer and one other shop unless said. */
+export const boardRules = (o: { settings?: Partial<BoardSettings>; buyers?: BuyerProfile[]; rivals?: RivalProfile[]; profiles?: CustomerProfile[] } = {}): ScenarioRules => {
+  const buyers = o.buyers ?? [buyerOf()];
+  return {
+    wages: {},
+    hireOptions: [],
+    customerProfiles: o.profiles ?? [],
+    paymentTermsDays: 30,
+    secondShiftPremium: 0.2,
+    overtimeRate: 1.5,
+    escapeReportDays: 10,
+    crew: { bench: [{ name: 'You', role: 'Owner', yearsExperience: 0, owner: true }] },
+    board: {
+      settings: boardSettings(o.settings),
+      buyers: [...new Set(buyers.map(b => b.customer))].map(id => ({ id, name: `Buyer ${id}`, business: 'Buys widgets', deliveryScore: 0.8, buyer: true })),
+      buyerProfiles: buyers,
+      rivals: o.rivals ?? [rivalOf()],
+    },
+  };
+};

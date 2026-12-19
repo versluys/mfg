@@ -4,8 +4,8 @@
 // bookkeeping the contract has no field for (work in progress at a station, when an outside lot comes
 // back, hours worked this week, who is on the payroll, each customer's last deliveries). It is listed
 // in docs/sim-spec.md as a possible contract request.
-import type { CustomerProfile, HireOption, HirePool, StartingCrew } from '../data/types';
-import type { CustomerId, Day, FamilyId, FamilyYield, JobId, Lot, LotId, OvertimeDays, PersonId, ShopState, StationId, Tick, Turn, Usd } from '../shared/game';
+import type { BoardSettings, BuyerProfile, CustomerProfile, HireOption, HirePool, RivalProfile, StartingCrew } from '../data/types';
+import type { BoardAward, BoardBid, BoardRfq, CustomerId, CustomerRecord, Day, FamilyId, FamilyYield, JobId, Lot, LotId, OvertimeDays, PersonId, RequestId, ShopId, ShopState, StationId, Tick, Turn, Usd } from '../shared/game';
 
 /** A unit of work a station has started and not finished: one lot, or one furnace load. */
 export interface ActiveWork {
@@ -80,6 +80,9 @@ export interface ScenarioRules {
   changeoverDefectFactor?: number;
   /** Days after delivery when a customer reports defective parts. Left out, 10. */
   escapeReportDays?: number;
+  /** The board (design 5.7; issue #90): buyers, the other shops, and the numbers for the award rule,
+   *  selling and earned growth. Left out, the shop has no board and plays as it did before one existed. */
+  board?: { settings: BoardSettings; buyers: CustomerRecord[]; buyerProfiles: BuyerProfile[]; rivals: RivalProfile[] };
   /** The starting crew by name, by station (issue #65). Left out, people get plain names. */
   crew?: StartingCrew;
   /** The people who can be hired, by the hire option's station, in hiring order. Left out, or used
@@ -127,10 +130,57 @@ export interface OfficeState {
   skipOffers: Record<CustomerId, number>;
   /** The shop's own yield record by part family: only what inspection found and customers reported. */
   yieldBy: Record<FamilyId, FamilyYield>;
+  /** The board, when the scenario has one. */
+  board?: BoardState;
   /** Each customer's delivery record at the start of the game. */
   startScore: Record<CustomerId, number>;
   /** Counter for new offer ids. */
   nextOffer: number;
+}
+
+/** Another shop's private state (design 5.3). None of it reaches the view but the record. */
+export interface RivalState {
+  /** Hours of board work it has won and not yet worked off. */
+  committed: number;
+  /** The share of its hours its other customers take this week, 0 to 1. */
+  otherWork: number;
+  /** Its recent deliveries, oldest first, true when on time. */
+  deliveries: boolean[];
+  /** Its delivery record, the one number the player can see. */
+  score: number;
+  /** Board jobs it has won and not yet shipped: the day each ships and whether that is on time. */
+  pending: { day: Day; good: boolean }[];
+}
+
+/** The board's private state (issue #90). */
+export interface BoardState {
+  /** The board's own seeded stream, apart from the game's, so the board changes no other draw. */
+  rngState: number;
+  /** Requests still open. `seen` is true once the shop's reach has covered the buyer. */
+  requests: (BoardRfq & { seen: boolean })[];
+  /** The player's sealed bids on open requests. */
+  bids: Record<RequestId, BoardBid>;
+  /** Awards on requests the shop saw, newest first. */
+  awards: BoardAward[];
+  rivals: Record<ShopId, RivalState>;
+  /** Share of the region's buyers who know the shop, 0 to 1. */
+  reach: number;
+  /** Hours a week the owner sells. */
+  sellingHours: number;
+  /** Buyers whose requests the shop has seen. */
+  known: CustomerId[];
+  nextRequest: number;
+  /** The week each buyer posts its next request. */
+  nextRequestWeek: Record<CustomerId, number>;
+  /** The shop's deliveries for any customer, oldest first, and the job behind each. */
+  shopDeliveries: boolean[];
+  shopDeliveryJobs: JobId[];
+  /** Good board deliveries to buyers, and the day each makes its buyer a client if still good. */
+  found: Record<JobId, Day>;
+  /** Order patterns of buyers who have become clients. */
+  clientProfiles: CustomerProfile[];
+  /** Earned: the week each client's next order is due, by customer and family. */
+  nextOfferWeek: Record<string, number>;
 }
 
 /** The sim's full state: the contract's ShopState plus the private flow and office bookkeeping. */
