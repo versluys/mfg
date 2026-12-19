@@ -200,6 +200,107 @@ export interface CustomerRecord {
   business?: string;
   /** Share of recent deliveries on time and without reported escapes, 0 to 1. */
   deliveryScore: number;
+  /** True for a buyer: a company in the region that does not buy from the shop directly yet and posts
+   *  its requests on the board (design 5.7). It becomes a client, and this clears, once the shop has
+   *  delivered one of its board jobs on time, in full and with no reported escape. Absent for a client. */
+  buyer?: boolean;
+}
+
+// ----- The board, first slice (Eric, Dec 18: "Pull the phase 2 board forward. Sales and earned are
+// both on the table"; design 5.7). Buyers post requests, the player bids against AI shops, and the
+// award follows the evaluated price rule of design 5.2. The fuller network types are further down
+// and are still unused. -----
+
+/** A buyer's request for quote on the board. Every shop that can see it sees the same thing. */
+export interface BoardRfq {
+  id: RequestId;
+  /** The company asking. It is in the view's customers, marked as a buyer or already a client. */
+  customer: CustomerId;
+  family: FamilyId;
+  quantity: number;
+  needDay: Day;
+  /** The week review at which bids close and the award is made. Bids are sealed until then. */
+  closingTurn: Turn;
+  /** What a day past the need date costs the buyer. It is in the request, and it prices lateness in
+   *  the award rule (design 5.2). */
+  dailyCostOfDelay: Usd;
+}
+
+/** The player's sealed bid on a board request. One bid a request; a new one replaces it until bids close. */
+export interface BoardBid {
+  request: RequestId;
+  pricePerPart: Usd;
+  promiseDay: Day;
+  /** The week it was placed or last changed. */
+  turn: Turn;
+}
+
+/**
+ * How the buyer priced one bid (design 5.2):
+ * evaluated = bid + days promised past the need date x daily cost of delay + bid x risk markup,
+ * and risk markup = 0.5 x (1 - the bidder's delivery score).
+ */
+export interface EvaluatedBid {
+  /** The whole bid: price per part times quantity. */
+  bid: Usd;
+  /** Days promised past the need date; 0 when promised on or before it. */
+  daysLate: number;
+  delayCost: Usd;
+  /** The bidder's delivery score when the award was made. */
+  deliveryScore: number;
+  riskMarkup: Usd;
+  evaluated: Usd;
+}
+
+/**
+ * The outcome of a board request, told to every bidder when bids close. It shows the winning bid
+ * broken into the three parts of the rule beside the player's own, so the player can say why a bid
+ * was lost. A real buyer rarely shows a losing bidder this much; the game does (design 5.7).
+ */
+export interface BoardAward {
+  request: RequestId;
+  customer: CustomerId;
+  family: FamilyId;
+  quantity: number;
+  needDay: Day;
+  /** The week review at which it was awarded. */
+  turn: Turn;
+  /** The shop that won: 'player', or an AI shop's id. Null when nobody bid. */
+  winner: ShopId | 'player' | null;
+  winning?: EvaluatedBid;
+  /** The player's bid as the buyer priced it. Absent when the player did not bid. */
+  mine?: EvaluatedBid;
+  /** The job the win became, when the player won. */
+  job?: JobId;
+}
+
+/**
+ * What the player can know of another shop in the region: who it is, what it does, and its delivery
+ * record. Never its queue, its prices or its bids before an award (design 5.3).
+ */
+export interface RivalShop {
+  id: ShopId;
+  /** An invented name. */
+  name: string;
+  processes: ProcessId[];
+  /** Share of its last jobs delivered by the promised date, 0 to 1. */
+  deliveryScore: number;
+}
+
+/**
+ * Selling (design 5.7, "sold"). The owner spends hours each week selling in place of working a
+ * station. Selling raises reach: the share of the region's buyers who know the shop exists and whose
+ * requests it sees. Reach falls in weeks with no selling.
+ */
+export interface Selling {
+  /** Hours a week the owner spends selling, set by the player. */
+  hoursPerWeek: number;
+  /** The station those hours come out of: the one the owner works. Null if the shop has no owner. */
+  station: StationId | null;
+  /** The most hours that can go to selling: the owner's hours at that station. */
+  maxHours: number;
+  /** Share of the region's buyers who know the shop, 0 to 1. */
+  reach: number;
 }
 
 /** 'credit' is money given back to a customer for delivered parts it reported defective. */
@@ -293,7 +394,7 @@ export type ClockPhase = 'running' | 'week-review';
 
 /** Which moves are accepted in which phase. Moves outside their phase are rejected by the sim. */
 export const MOVES_ANY_TIME = ['release', 'set-sampling', 'reorder-queue', 'set-overtime', 'remake', 'ship-short'] as const;
-export const MOVES_IN_REVIEW = ['quote', 'buy-station', 'hire-operator', 'let-go', 'end-turn'] as const;
+export const MOVES_IN_REVIEW = ['quote', 'bid', 'set-selling', 'buy-station', 'hire-operator', 'let-go', 'end-turn'] as const;
 
 /**
  * What the player can see. Built by the sim from ShopState. It never contains hidden defects or a
@@ -335,6 +436,17 @@ export interface ShopView {
   /** The shop's own record of its yield, one entry per part family it has released. Optional until
    *  the sim fills it. */
   yield?: FamilyYield[];
+  /** Board requests the shop can see and that are still open (design 5.7). How many it sees depends
+   *  on its reach. Optional until the sim fills it. */
+  board?: BoardRfq[];
+  /** The player's bids on open requests. */
+  bids?: BoardBid[];
+  /** Awards on requests the shop could see, newest first. The sim keeps a recent window, not all of them. */
+  awards?: BoardAward[];
+  /** The other shops in the region, as far as the player can know them. */
+  rivals?: RivalShop[];
+  /** The owner's selling hours and the shop's reach. */
+  selling?: Selling;
   /** Plain-language account of what happened last turn, with numbers. No advice. */
   lastTurnEvents: string[];
 }
@@ -343,7 +455,7 @@ export interface ShopView {
  * The sim's full state. Only src/sim/ reads the hidden fields. Same seed plus the same move log
  * reproduces it exactly.
  */
-export interface ShopState extends Omit<ShopView, 'offers' | 'loads' | 'bottleneck' | 'labor' | 'people' | 'yield' | 'lastTurnEvents'> {
+export interface ShopState extends Omit<ShopView, 'offers' | 'loads' | 'bottleneck' | 'labor' | 'people' | 'yield' | 'board' | 'bids' | 'awards' | 'rivals' | 'selling' | 'lastTurnEvents'> {
   offers: JobOffer[];
   /** Defective parts in each lot that no inspection has found yet. */
   hiddenDefects: Record<LotId, number>;
@@ -399,6 +511,12 @@ export type ShopMove =
   /** Ship a job that is 'short' with the good parts it has. The customer is invoiced for the parts
    *  that ship. Refused unless the job's status is 'short'. */
   | { type: 'ship-short'; job: JobId }
+  /** Bid on a board request (design 5.7): a price per part and a promise date, sealed until bids close.
+   *  Week review only. A second bid on the same request replaces the first. */
+  | { type: 'bid'; request: RequestId; pricePerPart: Usd; promiseDay: Day }
+  /** Set the hours a week the owner spends selling in place of working their station. Week review only.
+   *  Refused above the owner's hours. */
+  | { type: 'set-selling'; hours: number }
   | { type: 'end-turn' };
 
 // ===== Phase 2: the network (design section 5) =====
