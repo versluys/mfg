@@ -20,7 +20,7 @@
 // plate). 316L and 17-4PH are two common stainless steels.
 
 import type { CustomerRecord, FamilyId, Job, JobOffer, PartFamily, RouteStep, StartingShop, Station } from '../shared/game';
-import type { CustomerProfile, HireOption, HirePool, PlateNumbers, ScenarioSettings, StartingCrew, StartingWages } from './types';
+import type { BoardSettings, BuyerProfile, CustomerProfile, HireOption, HirePool, PlateNumbers, RivalProfile, ScenarioSettings, StartingCrew, StartingWages } from './types';
 
 // ---------- Stations ----------
 
@@ -581,3 +581,157 @@ export const optionACustomerProfiles: CustomerProfile[] = customerProfiles;
 export const optionAPlates: Record<FamilyId, PlateNumbers> = Object.fromEntries(
   familyNumbers.map((f) => [f.id, plateOf(f)]),
 );
+
+// ---------- The board, first slice (Eric, Dec 18; design 5.7; issue #89) ----------
+
+// "How do I increase demand, find new customers, and start to scale up operations?" Eric chose:
+// "Pull the phase 2 board forward. Sales and earned are both on the table."
+//
+// Buyers are companies in the region that do not buy from the shop yet. They post requests on the
+// board, the shop bids against the other shops below, and a buyer the shop delivers to cleanly
+// becomes a client. Every number here is invented. No source gives any of it (design 5.6).
+
+/** The buyers' records. Kept beside the start, not in optionA.customers: the shop does not know them yet. */
+export const optionABuyers: CustomerRecord[] = [
+  // Company names are invented. A web search on Dec 18 found no company by any of these four names,
+  // which is not proof none exists. No real companies (design 8).
+  { id: 'flowcontrol', name: 'Pellisade Controls', business: 'Flow control maker', deliveryScore: 0.8, buyer: true }, // tuning: design 7 new shop score
+  { id: 'marine', name: 'Varnholt Marine Systems', business: 'Marine equipment builder', deliveryScore: 0.8, buyer: true }, // tuning: design 7 new shop score
+  { id: 'pump', name: 'Ostrel Pump Works', business: 'Pump maker', deliveryScore: 0.8, buyer: true }, // tuning: design 7 new shop score
+  { id: 'compressor', name: 'Dunmarrow Compressor', business: 'Compressor builder', deliveryScore: 0.8, buyer: true }, // tuning: design 7 new shop score
+];
+
+/**
+ * What each buyer asks for. `knowsAt` is how well known the shop must be to see the request: the shop
+ * starts known to the first buyer only, and selling brings in the rest one at a time.
+ */
+export const optionABuyerProfiles: BuyerProfile[] = [
+  {
+    customer: 'flowcontrol',
+    family: 'manifold',
+    firstRequestTurn: 2, // tuning
+    everyTurns: 3, // tuning
+    quantity: 12, // tuning: two plates
+    quantityRange: [6, 18], // tuning: one to three plates
+    needAfterDays: 42, // tuning: 6 weeks after the request
+    openTurns: 2, // tuning: design 7 request open time
+    dailyCostOfDelay: 150, // tuning
+    knowsAt: 0.2, // tuning: the shop starts with this buyer in reach
+    maxPricePerPart: 640, // tuning: a little under the hydraulic client's
+    priceSensitivity: 0.5, // tuning
+    escapeCostsNextOrder: false, // tuning
+  },
+  {
+    customer: 'marine',
+    family: 'bracket',
+    firstRequestTurn: 3, // tuning
+    everyTurns: 2, // tuning
+    quantity: 24, // tuning: two plates
+    quantityRange: [12, 36], // tuning: one to three plates
+    needAfterDays: 35, // tuning: 5 weeks after the request
+    openTurns: 2, // tuning: design 7 request open time
+    dailyCostOfDelay: 100, // tuning: brackets can wait more cheaply than a manifold
+    knowsAt: 0.4, // tuning
+    maxPricePerPart: 370, // tuning
+    priceSensitivity: 1, // tuning: price sensitive, like the industrial client
+    escapeCostsNextOrder: false, // tuning
+  },
+  {
+    customer: 'pump',
+    family: 'nozzle',
+    firstRequestTurn: 2, // tuning
+    everyTurns: 4, // tuning
+    quantity: 10, // tuning: one plate
+    quantityRange: [10, 20], // tuning: one to two plates
+    needAfterDays: 42, // tuning: 6 weeks after the request
+    openTurns: 2, // tuning: design 7 request open time
+    dailyCostOfDelay: 200, // tuning: a late nozzle holds up a pump on a test stand
+    knowsAt: 0.6, // tuning
+    maxPricePerPart: 510, // tuning
+    priceSensitivity: 0.5, // tuning
+    escapeCostsNextOrder: true, // tuning: one reported escape costs the next order
+  },
+  {
+    customer: 'compressor',
+    family: 'portblock',
+    firstRequestTurn: 4, // tuning
+    everyTurns: 2, // tuning
+    quantity: 30, // tuning
+    quantityRange: [20, 40], // tuning: no plate, so any whole number in the range
+    needAfterDays: 28, // tuning: 4 weeks after the request
+    openTurns: 2, // tuning: design 7 request open time
+    dailyCostOfDelay: 120, // tuning
+    knowsAt: 0.8, // tuning: the last buyer selling reaches
+    maxPricePerPart: 165, // tuning
+    priceSensitivity: 0.5, // tuning
+    escapeCostsNextOrder: false, // tuning
+  },
+];
+
+/**
+ * The other shops (design 5.3). Their names are descriptions, not company names. Between them they
+ * can make every family, so every request has another bidder. One is cheap and often late: the award
+ * rule's risk markup is how a dearer bid from a shop with a better record can beat it.
+ */
+export const optionARivals: RivalProfile[] = [
+  {
+    id: 'bureau',
+    name: 'Print bureau',
+    processes: ['print', 'stress-relief', 'machining'],
+    families: ['manifold', 'bracket', 'nozzle'],
+    capacityPerTurn: 120, // tuning: printer hours a week
+    hoursPerPart: { manifold: 5.5, bracket: 2.75, nozzle: 3.5 }, // tuning: about the player's own printer hours per part
+    basePricePerPart: { manifold: 560, bracket: 330, nozzle: 450 }, // tuning: under what each buyer will pay as a client
+    priceRise: 0.4, // tuning: 40% dearer when full
+    waitDaysAtHalf: 6, // tuning
+    otherWork: [0.45, 0.85], // tuning: its other customers keep it half to mostly full
+    reliability: 0.75, // tuning
+    lateDays: [3, 12], // tuning
+    deliveryScore: 0.8, // tuning: design 7 new shop score
+  },
+  {
+    id: 'machine',
+    name: 'East side machine shop',
+    processes: ['saw', 'machining', 'inspection'],
+    families: ['portblock'],
+    capacityPerTurn: 80, // tuning: two mills
+    hoursPerPart: { portblock: 1.4 }, // tuning: a little quicker than the player's 1.5 h
+    basePricePerPart: { portblock: 140 }, // tuning
+    priceRise: 0.5, // tuning
+    waitDaysAtHalf: 4, // tuning
+    otherWork: [0.5, 0.9], // tuning
+    reliability: 0.85, // tuning: the dependable one
+    lateDays: [2, 8], // tuning
+    deliveryScore: 0.8, // tuning: design 7 new shop score
+  },
+  {
+    id: 'jobshop',
+    name: 'Upriver job shop',
+    processes: ['print', 'machining', 'inspection'],
+    families: ['manifold', 'bracket', 'portblock'],
+    capacityPerTurn: 100, // tuning
+    hoursPerPart: { manifold: 6, bracket: 3.2, portblock: 1.8 }, // tuning: slower than the specialists
+    basePricePerPart: { manifold: 520, bracket: 300, portblock: 130 }, // tuning: the cheapest bid on most requests
+    priceRise: 0.6, // tuning
+    waitDaysAtHalf: 8, // tuning
+    otherWork: [0.6, 0.95], // tuning: usually busy
+    reliability: 0.6, // tuning: cheap and often late
+    lateDays: [5, 20], // tuning
+    deliveryScore: 0.7, // tuning: it starts with a worse record than a new shop
+  },
+];
+
+/** The award rule, selling and earned growth. */
+export const optionABoard: BoardSettings = {
+  riskMarkup: 0.5, // tuning: design 7, risk markup 0.5 x (1 - score)
+  newShopScore: 0.8, // tuning: design 7
+  scoreWindow: 10, // tuning: design 7, last 10 jobs
+  startReach: 0.25, // tuning: one buyer in four knows a new shop
+  reachPerSellingHour: 0.04, // tuning: five hours of selling in a week reaches a fifth of the buyers still out of reach
+  reachLostPerIdleWeek: 0.03, // tuning: buyers forget slowly
+  earnedSize: 2.5, // tuning: with earnedSizeRange, a record of 1.00 brings orders half again as big and 0.60 half as big
+  earnedSizeRange: [0.5, 1.5], // tuning
+  earnedSoonerAt: 0.9, // tuning
+  earnedSlowerBelow: 0.7, // tuning
+  awardsKept: 12, // tuning: about three months of awards on the screen
+};

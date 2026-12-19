@@ -6,12 +6,16 @@ import { describe, expect, it } from 'vitest';
 import type { StartingShop } from '../shared/game';
 import {
   optionA,
+  optionABoard,
+  optionABuyerProfiles,
+  optionABuyers,
   optionACrew,
   optionACustomerProfiles,
   optionAHireOptions,
   optionAHirePool,
   optionAOpeningOffers,
   optionAPlates,
+  optionARivals,
   optionASettings,
   optionAWages,
 } from './index';
@@ -301,5 +305,98 @@ describe('Option A data', () => {
     const ratio = h.bench! / stationFor('bench')!.hoursPerTurn / (h.printer! / stationFor('print')!.hoursPerTurn);
     expect(ratio).toBeGreaterThan(1.3);
     expect(ratio).toBeLessThan(1.9);
+  });
+
+  describe('the board (Eric, Dec 18; design 5.7)', () => {
+    const famIds = shop.families.map((f) => f.id);
+
+    it('buyers are not clients: none is in the starting customers, and each has a name and a business', () => {
+      expect(optionABuyers.length).toBeGreaterThanOrEqual(3);
+      for (const b of optionABuyers) {
+        expect(b.buyer, b.id).toBe(true);
+        expect(shop.customers.some((c) => c.id === b.id || c.name === b.name), `${b.id} is already a client`).toBe(false);
+        expect(b.name.trim().length).toBeGreaterThan(0);
+        expect(b.business?.trim().length ?? 0).toBeGreaterThan(0);
+        expect(b.deliveryScore).toBe(optionABoard.newShopScore);
+      }
+      expect(new Set(optionABuyers.map((b) => b.name)).size).toBe(optionABuyers.length);
+    });
+
+    it('every buyer asks for a family the shop makes, and every request has another shop that can bid', () => {
+      expect(optionABuyerProfiles.map((p) => p.customer).sort()).toEqual(optionABuyers.map((b) => b.id).sort());
+      for (const p of optionABuyerProfiles) {
+        expect(famIds, p.customer).toContain(p.family);
+        expect(optionARivals.some((r) => r.families.includes(p.family)), `nobody else makes ${p.family}`).toBe(true);
+        expect(p.openTurns).toBeGreaterThanOrEqual(1);
+        expect(p.everyTurns).toBeGreaterThanOrEqual(1);
+        expect(p.dailyCostOfDelay).toBeGreaterThan(0);
+        expect(p.quantityRange[0]).toBeLessThanOrEqual(p.quantity);
+        expect(p.quantityRange[1]).toBeGreaterThanOrEqual(p.quantity);
+        // Printed families are asked for in whole plates.
+        const plate = shop.families.find((f) => f.id === p.family)!.partsPerPlate;
+        if (plate) expect(p.quantity % plate, `${p.customer}: not whole plates`).toBe(0);
+        // Bids stay open for less time than the buyer can wait.
+        expect(p.needAfterDays).toBeGreaterThan(p.openTurns * 7);
+      }
+    });
+
+    it('selling brings buyers into reach one at a time: one at the start, all of them at full reach', () => {
+      const knows = optionABuyerProfiles.map((p) => p.knowsAt).sort((a, b) => a - b);
+      expect(new Set(knows).size).toBe(knows.length);
+      expect(knows.filter((k) => k <= optionABoard.startReach)).toHaveLength(1);
+      expect(knows.at(-1)).toBeLessThan(1);
+      expect(optionABoard.startReach).toBeLessThan(knows[1]!);
+      expect(optionABoard.reachPerSellingHour).toBeGreaterThan(0);
+      expect(optionABoard.reachLostPerIdleWeek).toBeGreaterThan(0);
+      // The owner's whole 15 hours, every week, cannot reach everyone in one week.
+      const owner = shop.stations.find((s) => s.id === 'inspection')!.hoursPerTurn;
+      expect(optionABoard.startReach + owner * optionABoard.reachPerSellingHour * (1 - optionABoard.startReach)).toBeLessThan(knows.at(-1)!);
+    });
+
+    it('the other shops are described, not named as companies, and each number is a rate or a share', () => {
+      expect(optionARivals.length).toBeGreaterThanOrEqual(2);
+      for (const r of optionARivals) {
+        expect(r.families.length).toBeGreaterThan(0);
+        for (const f of r.families) {
+          expect(famIds, r.id).toContain(f);
+          expect(r.hoursPerPart[f], `${r.id} hours for ${f}`).toBeGreaterThan(0);
+          expect(r.basePricePerPart[f], `${r.id} price for ${f}`).toBeGreaterThan(0);
+        }
+        for (const p of r.processes) expect(shop.stations.some((s) => s.process === p), `${r.id}: ${p}`).toBe(true);
+        expect(r.reliability).toBeGreaterThan(0);
+        expect(r.reliability).toBeLessThan(1);
+        expect(r.otherWork[0]).toBeLessThanOrEqual(r.otherWork[1]);
+        expect(r.otherWork[1]).toBeLessThan(1);
+        expect(r.lateDays[0]).toBeLessThanOrEqual(r.lateDays[1]);
+        expect(r.waitDaysAtHalf).toBeGreaterThan(0);
+      }
+      // No shop name is also a customer's or a buyer's.
+      const companies = [...shop.customers, ...optionABuyers].map((c) => c.name);
+      for (const r of optionARivals) expect(companies).not.toContain(r.name);
+    });
+
+    it('a bid at a buyer\u2019s ceiling can lose to the cheapest shop on price and beat it on record', () => {
+      // The award rule (design 5.2) on the data's own numbers: the cheapest shop for each buyer's
+      // family, empty and on time, against a bid at what the buyer would pay as a client.
+      for (const p of optionABuyerProfiles) {
+        const cheapest = optionARivals.filter((r) => r.families.includes(p.family)).sort((a, b) => a.basePricePerPart[p.family]! - b.basePricePerPart[p.family]!)[0]!;
+        const evaluated = (price: number, score: number) => price * (1 + optionABoard.riskMarkup * (1 - score));
+        // An empty rival with its starting record beats the ceiling: the buyer is not giving work away.
+        expect(evaluated(cheapest.basePricePerPart[p.family]!, cheapest.deliveryScore), p.customer).toBeLessThan(evaluated(p.maxPricePerPart, optionABoard.newShopScore));
+        // A full rival (its price risen) loses to that same bid from a shop with a perfect record.
+        const full = cheapest.basePricePerPart[p.family]! * (1 + cheapest.priceRise);
+        expect(evaluated(full, cheapest.deliveryScore), p.customer).toBeGreaterThan(evaluated(p.maxPricePerPart, 1));
+      }
+    });
+
+    it('earned: a perfect record brings bigger orders and a poor one smaller, inside the stated range', () => {
+      const size = (score: number) => Math.min(optionABoard.earnedSizeRange[1], Math.max(optionABoard.earnedSizeRange[0], 1 + optionABoard.earnedSize * (score - optionABoard.newShopScore)));
+      expect(size(optionABoard.newShopScore)).toBe(1);
+      expect(size(1)).toBeCloseTo(1.5, 9);
+      expect(size(0.6)).toBeCloseTo(0.5, 9);
+      expect(size(0)).toBe(0.5);
+      expect(optionABoard.earnedSoonerAt).toBeGreaterThan(optionABoard.newShopScore);
+      expect(optionABoard.earnedSlowerBelow).toBeLessThan(optionABoard.newShopScore);
+    });
   });
 });
