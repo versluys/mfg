@@ -4,7 +4,7 @@
 export { createRng, nextRandom, type Rng } from './rng';
 export { createGame, createShop, applyMove, step, runToReview, replay, movePhase, weekOf, dayOf } from './engine';
 export { buildView } from './view';
-export { computeLoads, findBottleneck, forwardHours, queueHours, weeklyCapacity, crewFactor, isChangeover } from './flow';
+export { computeLoads, findBottleneck, forwardHours, queueHours, weeklyCapacity, crewFactor, crewHost, crewBorrowers, isChangeover } from './flow';
 export { hoursAvailable, inLoadWindow, runsAroundTheClock, SHIFT_START_HOUR, SHIFT_DAYS, SHIFT_HOURS } from './calendar';
 export { canLoadAt, crewHoursAt, isCrewed, maxCrew, personHours, shiftCrew, staffedAt, stationHoursFor, MAX_SHIFTS, SECOND_SHIFT_START_HOUR, type Roster } from './calendar';
 export { hashState, stableStringify } from './hash';

@@ -223,6 +223,10 @@ export function payWages(s: SimState, week: number): Usd {
 export function setOvertime(s: SimState, st: Station, days: OvertimeDays): void {
   if (days !== 0 && days !== 1 && days !== 2) throw new MoveError('Overtime is 0 (none), 1 (Saturday) or 2 (Saturday and Sunday).');
   if (!isCrewed(st)) throw new MoveError(`${st.name} needs nobody to run it, so it has no overtime.`);
+  if (st.crewFrom !== undefined) {
+    const host = s.stations.find(x => x.id === st.crewFrom);
+    throw new MoveError(`${host?.name ?? st.crewFrom}'s people run ${st.name}. Its overtime is set at ${host?.name ?? st.crewFrom}.`);
+  }
   if (days > 0 && (s.crew[st.id] ?? 0) <= 0) throw new MoveError(`Nobody works ${st.name}, so nobody can work overtime there.`);
   const before = s.overtime[st.id] ?? 0;
   if (days === 0) delete s.overtime[st.id];
@@ -275,7 +279,8 @@ export function payOvertime(s: SimState, week: number): Usd {
 
 /** Who works each crewed station on which shift and what they cost, for the player's view. */
 export function stationLabor(s: SimState): StationLabor[] {
-  return s.stations.filter(isCrewed).map(st => {
+  // A station worked by another station's people has no labor of its own (issue #77).
+  return s.stations.filter(st => isCrewed(st) && st.crewFrom === undefined).map(st => {
     const split = shiftCrew(st, s.crew[st.id] ?? 0);
     const line: StationLabor = {
       station: st.id,
