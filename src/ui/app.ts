@@ -18,6 +18,7 @@ import { review, REVIEW_TABS, type ReviewState } from './review';
 import { Scene, type SceneMode } from './scene';
 import type { GameSource } from './source';
 import { installTips } from './tips';
+import { Watch } from './watch';
 import { Tracker } from './tracker';
 
 /** Clock speeds. How long a game hour takes at 1x is in pace.ts: a weekday is 45 seconds, a week about 4 min 43 s. */
@@ -61,6 +62,9 @@ export function mount(root: HTMLElement, game: GameSource): void {
   const hud = new StationHud(m => submit(m), () => select(null));
   /** The station whose panel is on the floor now, if any. */
   let hudShown: string | null = null;
+  // Always on screen: the record, the jobs projected late, the bottleneck and the owner's week (issue #97).
+  const watch = new Watch(id => { if (selected !== id) select(id); });
+  const reviewWatch = new Watch();
   const clock = h('span', { class: 'clock num', 'aria-live': 'off' });
   const scrap = new ScrapWeek();
   const speedBtns = SPEEDS.map((sp, i) => h('button', {
@@ -121,6 +125,7 @@ export function mount(root: HTMLElement, game: GameSource): void {
         reviewBtn, jobsBtn),
     ),
     notice,
+    watch.el,
     strip,
     h('main', { class: 'layout' },
       h('div', { class: 'left' }, floorHead, h('div', { class: 'floorrow' }, floorWrap, loadSlot, tracker.el), cashBox),
@@ -187,14 +192,16 @@ export function mount(root: HTMLElement, game: GameSource): void {
   let inspKey = '', jKey = '', cKey = '', dKey = '';
   function refreshPanels(force = false): void {
     const v = game.view();
+    const projections = game.projections();
+    watch.update(v, projections);
     const sel = selected ?? v.bottleneck;
     const ik = inspectorKey(v, sel);
     if (force || ik !== inspKey) { inspKey = ik; inspectorBox.replaceChildren(inspector(v, sel, submit)); }
     scrap.observe(v);
     const dk = dashboardKey(v);
     if (force || dk !== dKey) { dKey = dk; dashBox.replaceChildren(dashboard(v, scrap)); strip.replaceChildren(...dashStrip(v)); }
-    const jk = jobsKey(v);
-    if (force || jk !== jKey) { jKey = jk; jobsBox.replaceChildren(jobsPanel(v, submit, m => game.preview(m))); }
+    const jk = jobsKey(v, projections);
+    if (force || jk !== jKey) { jKey = jk; jobsBox.replaceChildren(jobsPanel(v, submit, m => game.preview(m), projections)); }
     const ck = `${v.turn}|${v.cash}|${v.receivables.length}`;
     if (force || ck !== cKey) { cKey = ck; cashBox.replaceChildren(h('h2', {}, 'Cash by week'), cashTimeline(v, Math.max(300, widthOf(cashBox, 374) - 2), isCompact() ? 210 : 220)); }
   }
@@ -202,7 +209,8 @@ export function mount(root: HTMLElement, game: GameSource): void {
   function renderReview(): void {
     const v = game.view();
     const keepFocus = document.activeElement?.id;
-    overlay.replaceChildren(review(v, rs, submit, m => game.preview(m), cont, renderReview, hideReview, (r, p, d) => game.priceBid(r, p, d)));
+    reviewWatch.update(v, game.projections());
+    overlay.replaceChildren(review(v, rs, submit, m => game.preview(m), cont, renderReview, hideReview, (r, p, d) => game.priceBid(r, p, d), reviewWatch.el));
     overlay.classList.add('open');
     document.body.classList.toggle('noscroll', isCompact());
     const again = keepFocus ? document.getElementById(keepFocus) : null;

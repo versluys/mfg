@@ -8,7 +8,7 @@
 import type { ShopView, Station } from '../shared/game';
 import { DIMETRIC, fitCamera, makeCamera, project, type Camera } from './camera';
 import { h, s } from './dom';
-import { floorLight, laneModel, stationLabel, stationState, textOn, weeksText } from './load';
+import { floorLight, laneModel, stationLabel, stationState, textOn, weeksText, type StationState } from './load';
 import { familyColor, jobColor, shortName } from './palette';
 import { BN_TIP } from './panels';
 import { along, assignSlots, center, DOCK, DOOR, FLOOR, leg, offsetPath, PLATE, plateSpots, travelPath, type Placed, type Pt, type Rect, type Slot } from './shop-layout';
@@ -362,7 +362,7 @@ export class Scene {
       const p = this.placed.get(stn.id), el = this.tagEls.get(stn.id);
       if (!p || !el) continue;
       const m = laneModel(view, stn);
-      const st = states.get(stn.id) ?? { text: '', working: false };
+      const st: StationState = states.get(stn.id) ?? { text: '', working: false };
       const here = view.lots.filter(l => l.station === stn.id && !inTransit.has(l.id));
       const waiting = here.filter(l => !l.inWork).length;
       const extra = waiting - plateSpots(p.slot.pad, waiting).length;
@@ -380,9 +380,10 @@ export class Scene {
       el.dataset.x = at.x.toFixed(0);
       el.style.left = `${at.x.toFixed(0)}px`;
       el.style.top = `${(at.y - 6).toFixed(0)}px`;
-      el.className = `sctag${isBn ? ' bn' : ''}${hidden ? ' hid' : ''}`;
+      el.className = `sctag${isBn ? ' bn' : ''}${hidden ? ' hid' : ''}${st.away ? ' away' : ''}`;
       if (this.compact) {
-        el.replaceChildren(h('b', {}, stationLabel(stn, true)));
+        // A phone's tag is one word; the owner being out selling is worth a second.
+        el.replaceChildren(h('b', {}, stationLabel(stn, true)), ...(st.away ? [h('span', { class: 'ts' }, 'out selling')] : []));
         continue;
       }
       el.replaceChildren(

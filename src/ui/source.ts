@@ -1,8 +1,8 @@
 // The one place the UI gets game state from and sends moves to. It holds the sim state, steps it with
 // the sim's own step(), and applies moves through applyMove(). No game rules here.
 import { optionA } from '../data';
-import type { EvaluatedBid } from '../shared/game';
-import { applyMove, buildView, createGame, MoveError, priceBid, step, type ShopMove, type ShopView, type SimState } from '../sim';
+import type { EvaluatedBid, JobProjection } from '../shared/game';
+import { applyMove, buildView, createGame, MoveError, priceBid, projectJobs, step, type ShopMove, type ShopView, type SimState } from '../sim';
 
 /** Seed used when the URL has no ?seed=. Any whole number replays the same game with the same moves. */
 export const DEFAULT_SEED = 1;
@@ -24,6 +24,12 @@ export interface GameSource {
    * arithmetic. Null when there is no such request. Nothing is sent.
    */
   priceBid(request: string, pricePerPart: number, promiseDay: number): EvaluatedBid | null;
+  /**
+   * Where each released job stands against its promise, as the sim projects it (issue #80 section 5):
+   * the shop as it is set up now, nothing new released, nothing more scrapped. It costs a forward run,
+   * so it is worked out once a game day and after each move, not on every frame.
+   */
+  projections(): JobProjection[];
 }
 
 /** The seed from a URL query string such as "?seed=42", or the default if it is missing or not a whole number. */
@@ -38,6 +44,7 @@ export function seedFromSearch(search: string): number {
 export function createSource(seed: number): GameSource {
   let state: SimState = createGame(optionA, seed);
   let cached: ShopView | null = null;
+  let projected: { key: string; rows: JobProjection[] } | null = null;
   return {
     view(): ShopView {
       cached ??= buildView(state);
@@ -71,6 +78,11 @@ export function createSource(seed: number): GameSource {
     },
     priceBid(request: string, pricePerPart: number, promiseDay: number): EvaluatedBid | null {
       return priceBid(state, request, pricePerPart, promiseDay);
+    },
+    projections(): JobProjection[] {
+      const key = `${Math.floor(state.tick / 24)}|${state.moveLog.length}|${state.phase}`;
+      if (projected?.key !== key) projected = { key, rows: projectJobs(state) };
+      return projected.rows;
     },
   };
 }

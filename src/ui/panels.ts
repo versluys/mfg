@@ -1,6 +1,6 @@
 // Side panels on the live screen: the station inspector (queue order, inspection sampling) and the
 // job list (where each job's lots are, promise dates, release). Every change goes out as a move.
-import type { ShopMove, ShopView } from '../shared/game';
+import type { JobProjection, ShopMove, ShopView } from '../shared/game';
 import { annotate, h, num, pct, stacked, usd } from './dom';
 import { jobColor, partsNoun, shortName } from './palette';
 import { crewText } from './load';
@@ -8,6 +8,7 @@ import { overtimeKey, overtimeSwitch } from './overtime';
 import { rateOf, weeklyHours } from './quote-math';
 import { choiceBox } from './short';
 import { shortText } from './short-model';
+import { outlookOf } from './watch-model';
 
 type Submit = (m: ShopMove) => void;
 type Preview = (m: ShopMove) => ShopView | string;
@@ -110,11 +111,14 @@ export function inspector(view: ShopView, id: string | null, submit: Submit): HT
   return section;
 }
 
-export function jobsKey(view: ShopView): string {
-  return view.jobs.map(j => `${j.id}:${j.status}:${j.scrappedParts ?? 0}:${j.remadeParts ?? 0}`).join(',') + '|' + view.lots.map(l => `${l.id}@${l.station}`).join(',') + `|${view.day}`;
+/** What the arrow under a job's promise means. */
+const PROJECTION_TIP = 'The day the sim projects this job to ship, with the shop as it is set up now and nothing more scrapped.';
+
+export function jobsKey(view: ShopView, projections: JobProjection[] = []): string {
+  return projections.map(p => `${p.job}>${p.shipDay}`).join(',') + '|' + view.jobs.map(j => `${j.id}:${j.status}:${j.scrappedParts ?? 0}:${j.remadeParts ?? 0}`).join(',') + '|' + view.lots.map(l => `${l.id}@${l.station}`).join(',') + `|${view.day}`;
 }
 
-export function jobsPanel(view: ShopView, submit: Submit, preview: Preview): HTMLElement {
+export function jobsPanel(view: ShopView, submit: Submit, preview: Preview, projections: JobProjection[] = []): HTMLElement {
   const open = view.jobs.filter(j => j.status !== 'paid' && j.status !== 'lost' && j.status !== 'quoted');
   const rows = open.map(job => {
     const fam = view.families.find(f => f.id === job.family);
@@ -151,10 +155,13 @@ export function jobsPanel(view: ShopView, submit: Submit, preview: Preview): HTM
     const left = job.promiseDay - view.day;
     const short = job.status === 'short';
     const due = job.status === 'shipped' ? '' : left > 0 ? `${left} d left` : left === 0 ? 'due today' : `${-left} d past`;
+    // Where the sim projects the job against its promise (issue #97).
+    const look = outlookOf(view, projections, job.id);
     return h('tr', { class: short ? 'shortjob' : '' },
       h('td', { class: 'nowrap' }, h('span', { class: 'swatch', style: `background:${jobColor(view, job.id)}` }), ` ${job.id}`),
       h('td', {}, `${job.quantity} ${partsNoun(fam, job.quantity)}`),
-      h('td', { class: 'num' }, `day ${job.promiseDay}`, h('br'), h('span', { class: left < 0 && job.status !== 'shipped' ? 'small over' : 'small muted' }, due)),
+      h('td', { class: 'num' }, `day ${job.promiseDay}`, h('br'), h('span', { class: left < 0 && job.status !== 'shipped' ? 'small over' : 'small muted' }, due),
+        look ? [h('br'), h('span', { class: look.daysLate > 0 ? 'small over outlook' : 'small muted outlook', title: PROJECTION_TIP }, `\u2192 ${look.text}`)] : null),
       h('td', { class: 'where' }, where));
   });
   return h('section', { class: 'panel' },
