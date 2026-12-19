@@ -141,6 +141,9 @@ export interface OfficeState {
   startScore: Record<CustomerId, number>;
   /** The shop's last deliveries for any customer, oldest first, as the record counts them (issue #96). */
   marks: DeliveryMark[];
+  /** Set while a hired person runs the owner's station (Eric, Dec 19; issue #100): the station, the
+   *  owner's own hours a week there, and the owner's payroll entry, kept for when the owner steps back on. */
+  ownerOff?: { station: StationId; hours: number; entry: PayrollEntry };
   /** Counter for new offer ids. */
   nextOffer: number;
 }

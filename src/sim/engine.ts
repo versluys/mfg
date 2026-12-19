@@ -10,7 +10,7 @@ import {
   type Station,
   type Tick,
 } from '../shared/game';
-import { accrueOvertime, addHire, addPerson, collectReceipts, letGo, money, payOvertime, payWages, quote, refreshOffers, reportEscapes, setOvertime, shipFinishedJobs, shipShort } from './cash';
+import { accrueOvertime, addHire, addPerson, collectReceipts, letGo, money, payOvertime, payWages, quote, refreshOffers, reportEscapes, setOvertime, shipFinishedJobs, shipShort, stepOwnerOff } from './cash';
 import { bid, boardDay, boardWeek, markSeen, newBoard, postRequests, setSelling } from './board';
 import { shiftCrew } from './calendar';
 import { computeLoads, crewBorrowers, crewFactor, findBottleneck, forwardHours, queuedLots, routeLot, stationHoursAt, workShared, workStation, round } from './flow';
@@ -169,6 +169,9 @@ export function applyMove(state: SimState, move: ShopMove): SimState {
         const host = s.stations.find(x => x.id === st.crewFrom);
         throw new MoveError(`${host?.name ?? st.crewFrom}'s people run ${st.name}. Hire at ${host?.name ?? st.crewFrom}.`);
       }
+      // At the station the owner works part time, the hire takes the owner's place on days (issue #100).
+      const ownerHoursWere = st.hoursPerTurn;
+      const replaced = stepOwnerOff(s, st);
       // Refused, with nothing changed, when both shifts are full (issue #54).
       const { person, wage } = addHire(s, st);
       s.crew[st.id] = (s.crew[st.id] ?? 0) + 1;
@@ -176,7 +179,8 @@ export function applyMove(state: SimState, move: ShopMove): SimState {
       const onSecond = st.peoplePerShift !== undefined && s.crew[st.id]! > st.peoplePerShift;
       s.flow.events.push(
         `Hired ${person.name} for ${st.name}${onSecond ? ', second shift (weekdays from 16:00)' : ''}: crew of ${s.crew[st.id]}, ${(split.day + split.second) * st.hoursPerTurn} h a week.` +
-          (wage > 0 ? ` ${money(wage)} a week${onSecond && s.office.rules.secondShiftPremium > 0 ? `, the day wage plus ${Math.round(s.office.rules.secondShiftPremium * 100)}%` : ''}; this week's wage is paid now.` : ''),
+          (wage > 0 ? ` ${money(wage)} a week${onSecond && s.office.rules.secondShiftPremium > 0 ? `, the day wage plus ${Math.round(s.office.rules.secondShiftPremium * 100)}%` : ''}; this week's wage is paid now.` : '') +
+          (replaced ? ` ${person.name} takes the day shift and the owner steps off ${st.name}: the owner's ${ownerHoursWere} h a week no longer come out of it.` : ''),
       );
       break;
     }

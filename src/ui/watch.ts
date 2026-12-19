@@ -62,12 +62,13 @@ export class Watch {
             h('span', { class: `num${bn.weeks === null || bn.weeks > 1 ? ' over' : ''}` }, bn.text))
         : null,
       owner
-        ? h('span', { class: `wbtn owner${owner.selling === 0 ? ' allhere' : ''}`, id: `${this.id}owner`, title: TIP.owner, role: 'img', 'aria-label': `The owner\u2019s week: ${owner.atStation} h at ${owner.name}, ${owner.selling} h selling` },
+        ? h('span', { class: `wbtn owner${owner.selling === 0 ? ' allhere' : ''}`, id: `${this.id}owner`, title: TIP.owner, role: 'img', 'aria-label': `The owner\u2019s week: ${owner.station ? `${owner.atStation} h at ${owner.name}, ${owner.selling} h selling` : `${owner.selling} h selling of ${owner.selling + owner.free}, off the station`}` },
             h('span', { class: 'glabel' }, 'Owner'),
             h('span', { class: 'split' },
               h('span', { class: 'at', style: `flex:${owner.atStation}` }),
-              h('span', { class: 'sell', style: `flex:${owner.selling}` })),
-            h('span', { class: 'small' }, `${owner.atStation} h ${owner.name}, ${owner.selling} h selling`))
+              h('span', { class: 'sell', style: `flex:${owner.selling}` }),
+              h('span', { class: 'free', style: `flex:${owner.free}` })),
+            h('span', { class: 'small' }, owner.text))
         : null);
   }
 
