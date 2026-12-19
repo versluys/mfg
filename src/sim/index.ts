@@ -10,6 +10,7 @@ export { canLoadAt, crewHoursAt, isCrewed, maxCrew, personHours, shiftCrew, staf
 export { hashState, stableStringify } from './hash';
 export { deliveryScore, SCORE_WINDOW } from './cash';
 export { evaluateBid, priceBid, shopScore } from './board';
+export { projectJobs, PROJECTION_WEEKS } from './project';
 export { defectRate, hiddenIn, missingParts } from './yield';
 export { partsWorked } from './flow';
 export { rulesFor, noRules, NET_DAYS } from './scenario';

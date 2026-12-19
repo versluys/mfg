@@ -5,7 +5,7 @@
 // back, hours worked this week, who is on the payroll, each customer's last deliveries). It is listed
 // in docs/sim-spec.md as a possible contract request.
 import type { BoardSettings, BuyerProfile, CustomerProfile, HireOption, HirePool, RivalProfile, StartingCrew } from '../data/types';
-import type { BoardAward, BoardBid, BoardRfq, CustomerId, CustomerRecord, Day, FamilyId, FamilyYield, JobId, Lot, LotId, OvertimeDays, PersonId, RequestId, ShopId, ShopState, StationId, Tick, Turn, Usd } from '../shared/game';
+import type { BoardAward, BoardBid, BoardRfq, CustomerId, CustomerRecord, Day, DeliveryMark, FamilyId, FamilyYield, JobId, Lot, LotId, OvertimeDays, PersonId, RequestId, ShopId, ShopState, StationId, Tick, Turn, Usd } from '../shared/game';
 
 /** A unit of work a station has started and not finished: one lot, or one furnace load. */
 export interface ActiveWork {
@@ -55,6 +55,11 @@ export interface FlowState {
   reworkReturn: Record<LotId, number>;
   /** The day each shipped job's customer reports the defective parts it received. */
   escapeDue: Record<JobId, Day>;
+  /** For each job still in the shop: the longest any of its lots has waited in each station's queue,
+   *  in clock hours, from joining the queue to work starting on it (issue #96). */
+  waited: Record<JobId, Record<StationId, number>>;
+  /** Set only in a projection's copy of the shop: waits are counted from this tick, not from before it. */
+  waitFrom?: Tick;
 }
 
 /**
@@ -134,6 +139,8 @@ export interface OfficeState {
   board?: BoardState;
   /** Each customer's delivery record at the start of the game. */
   startScore: Record<CustomerId, number>;
+  /** The shop's last deliveries for any customer, oldest first, as the record counts them (issue #96). */
+  marks: DeliveryMark[];
   /** Counter for new offer ids. */
   nextOffer: number;
 }

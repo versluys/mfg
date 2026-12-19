@@ -35,6 +35,7 @@ export function buildView(s: SimState): ShopView {
     labor: stationLabor(s),
     people: people(s),
     yield: yieldView(s),
+    deliveries: s.office.marks,
     ...(boardView(s) ?? {}),
     lastTurnEvents: s.flow.events,
   };
