@@ -323,6 +323,23 @@ At the starting record both are exactly the profile's own, so a game with no del
 
 **Randomness.** The board draws from its own stream (`BoardState.rngState`, seeded from the game's seed), so adding a board does not change any draw the rest of the game makes, and the game's own stream is the same with or without one.
 
+## 8c. The last ten deliveries, and a job projected against its promise (issue #80 section 5; issue #96)
+
+Eric played the board and could not see his delivery record falling before it had ("I can't see it"). These two things let the screens show it forming. Neither changes how the game plays.
+
+**Waits.** When work starts on a lot, the sim notes how long the lot sat in that station's queue, in clock hours from joining it (nights and weekends count: the lot was waiting). For each job in the shop it keeps the longest such wait at each station (`flow.waited`).
+
+**Delivery marks.** `ShopView.deliveries` is the shop's last ten deliveries for any customer, oldest first (`office.marks`), in a shop with a board or without. Each mark has the job, customer and ship day, whether it was good, its faults (`late`, `short`, and `escape` once the customer reports a defect, which turns a good mark bad), days late, and the station where the job waited longest with that wait. When a delivery counts against the record the week's account says so: the job, why, and where it waited longest and for how long.
+
+**The projection.** `projectJobs(state)` (exported from `src/sim/index.ts`, not part of the view because it costs a forward run) gives, for each released job, the day it is projected to ship, how many days past its promise that is, and the station where its lots are projected to wait longest from now. It runs a copy of the shop forward hour by hour for up to twelve weeks:
+
+- as it is set up now: the same crew, shifts, overtime and selling hours, every lot where it is;
+- with nothing new released;
+- with nothing more scrapped or sent back: every step's defect rate is zero in the copy, so no draw is made;
+- without the defects nobody has found: they are removed from the copy, so the projection cannot give them away.
+
+So it is the shop's own schedule: right about capacity and queues, blind to scrap. A job loses time against it whenever parts are scrapped or reworked. A job whose scrap has already left it short is projected to the day its last lot reaches the dock. A job that does not ship inside the horizon has no projected day, and its days late are counted to the horizon's last day. The state passed in is not changed and none of the game's random streams move, so a game replays the same whether or not the projection is ever asked for.
+
 ## 9. The player's view
 
 `buildView(state)` builds the view field by field. With a board (section 8b) it adds the requests the shop has seen, its own open bids, award notices, the other shops by name, processes and record, selling and reach, and the shop's own record; it never carries another shop's load, capacity, prices, reliability or unshipped jobs, a request the shop has not seen, a buyer it has not seen, or a buyer's `knowsAt`. It never carries hidden defects, hidden escapes, the RNG state, a customer's maximum price, the scenario's customer profiles, the scenario's list of people to hire, the payroll's own bookkeeping (who was paid through which week), `lastFamily`, the move log or the sim's flow and office bookkeeping. What the shop's own people cost is the player's to know: `labor` gives, for each crewed station, the people on each shift, the weekly wages, the cost of one overtime day and the shift and wage of the next hire (absent when both shifts are full or the scenario has nobody to hire). `overtime` gives the switch for each station. `lastTurnEvents` is a plain account of what happened since the clock last resumed: lots released, sent out, back, finished, jobs shipped and paid, quotes answered, offers posted and closed, and at each week boundary each station's hours worked, work waiting, the fixed costs, wages, cash and what customers owe. No advice.

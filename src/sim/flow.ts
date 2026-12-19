@@ -421,6 +421,29 @@ function moreComing(s: SimState, st: Station, family: FamilyId): boolean {
  *   starts while someone is in the building (the day shift, a second shift or weekend overtime); once
  *   started it runs in clock time.
  */
+/**
+ * Work is starting on these lots: keep, for each lot's job, the longest any of its lots has waited
+ * in this station's queue (issue #96). Clock hours from joining the queue, nights and weekends
+ * included: the lot was waiting.
+ */
+function noteWait(s: SimState, st: Station, lots: Lot[]): void {
+  for (const lot of lots) {
+    const joined = s.flow.queuedAt[lot.id];
+    if (joined === undefined) continue;
+    const hours = s.tick - Math.max(joined, s.flow.waitFrom ?? 0);
+    if (hours <= 0) continue;
+    const byStation = (s.flow.waited[lot.job] ??= {});
+    if (hours > (byStation[st.id] ?? 0)) byStation[st.id] = hours;
+  }
+}
+
+/** The station where a job's lots have waited longest so far, and that wait in clock hours. Null if none waited. */
+export function longestWait(s: SimState, jobId: string): { station: StationId; hours: number } | null {
+  let best: { station: StationId; hours: number } | null = null;
+  for (const [station, hours] of Object.entries(s.flow.waited[jobId] ?? {})) if (!best || hours > best.hours) best = { station, hours };
+  return best;
+}
+
 function startWork(s: SimState, st: Station): ActiveWork | null {
   const queue = queuedLots(s, st.id);
   if (queue.length === 0) return null;
@@ -433,6 +456,7 @@ function startWork(s: SimState, st: Station): ActiveWork | null {
     const changeover = parts > 0 && isChangeover(s, st, last, fam.id);
     const hours = (changeover ? st.setupHours : 0) + parts * (stepOf(s, head)?.hoursPerPart ?? 0);
     if (parts > 0) s.lastFamily[st.id] = fam.id;
+    noteWait(s, st, [head]);
     const work: ActiveWork = { lots: [head.id], family: fam.id, hoursLeft: hours, parts: head.quantity, changeover };
     if (st.kind === 'inspection') work.inspected = parts;
     return work;
@@ -446,13 +470,16 @@ function startWork(s: SimState, st: Station): ActiveWork | null {
     const waitedWeek = g.lots.some(l => s.tick - (s.flow.queuedAt[l.id] ?? s.tick) >= TICKS_PER_WEEK);
     if (parts < size && moreComing(s, st, g.family) && !waitedWeek) continue;
     const load: LotId[] = [];
+    const taken: Lot[] = [];
     let n = 0;
     for (const l of g.lots) {
       if (n >= size) break;
       if (n + l.quantity > size) splitLot(s, l, n + l.quantity - size);
       load.push(l.id);
+      taken.push(l);
       n += l.quantity;
     }
+    noteWait(s, st, taken);
     const changeover = isChangeover(s, st, last, g.family);
     s.lastFamily[st.id] = g.family;
     return { lots: load, family: g.family, hoursLeft: (changeover ? st.setupHours : 0) + (st.cycleHours ?? 0), parts: n, changeover };

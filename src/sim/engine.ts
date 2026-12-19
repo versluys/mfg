@@ -81,6 +81,7 @@ export function createGame(start: StartingShop, seed: number, rules: ScenarioRul
       active: Object.fromEntries(stations.map(s => [s.id, null])),
       outsideDue: {},
       queuedAt: {},
+      waited: {},
       weekWorked: {},
       weekAvailable: {},
       lastWorked: {},
@@ -103,6 +104,7 @@ export function createGame(start: StartingShop, seed: number, rules: ScenarioRul
       skipOffers: {},
       yieldBy: {},
       startScore: Object.fromEntries([...start.customers, ...(rules.board?.buyers ?? [])].map(c => [c.id, c.deliveryScore])),
+      marks: [],
       nextOffer: 0,
     },
   };
@@ -390,6 +392,14 @@ export function step(state: SimState, hours: number): SimState {
   const s = clone(state);
   for (let i = 0; i < Math.floor(hours) && s.phase === 'running'; i++) tickOnce(s);
   return s;
+}
+
+/**
+ * Advance a state the caller owns by one game hour, in place. For the projection, which runs its own
+ * copy of the shop hour by hour (project.ts). Not part of the public API: games advance with step.
+ */
+export function tickInPlace(s: SimState): void {
+  if (s.phase === 'running') tickOnce(s);
 }
 
 /** Run until the next week review. */

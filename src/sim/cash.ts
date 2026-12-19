@@ -1,9 +1,9 @@
 // Cash and customers: shipping, net-30 receipts, wages, scripted offers, quoting and the delivery
 // record (design 4, truth 7; issue #6). Owned by the Sim agent. Rules are in docs/sim-spec.md 8 and 8a.
-import { TICKS_PER_WEEK, type CustomerId, type Day, type FamilyId, type Job, type JobId, type JobOffer, type OvertimeDays, type Person, type PersonId, type Station, type StationLabor, type Tick, type Usd } from '../shared/game';
+import { TICKS_PER_WEEK, type CustomerId, type Day, type DeliveryMark, type FamilyId, type Job, type JobId, type JobOffer, type OvertimeDays, type Person, type PersonId, type Station, type StationLabor, type Tick, type Usd } from '../shared/game';
 import type { CrewMember, CustomerProfile, HireOption } from '../data/types';
 import { isCrewed, maxCrew, personHours, shiftCrew, SHIFT_DAYS } from './calendar';
-import { familyOfLot, round } from './flow';
+import { familyOfLot, longestWait, round } from './flow';
 import { draw } from './rng';
 import { noteShopDelivery, spoilShopDelivery } from './board';
 import { MoveError, type PayrollEntry, type SimState } from './types';
@@ -365,7 +365,7 @@ function ship(s: SimState, job: Job, short: boolean): void {
     `Shipped ${job.id}${short ? ' short' : ''} on day ${s.day}, ${when}: ${what} to ${customerName(s, job.customer)}.` +
       (amount > 0 ? ` Invoice ${money(amount)}, due day ${dueDay}.` : ' Nothing to invoice.'),
   );
-  recordDelivery(s, job, late <= 0 && !short);
+  recordDelivery(s, job, late <= 0 && !short, short);
 }
 
 /** The player's choice to ship a short job as it is (Eric, Dec 18). Refused unless the job is short. */
@@ -415,6 +415,11 @@ export function reportEscapes(s: SimState): void {
       rescore(s, job.customer);
     }
     spoilShopDelivery(s, jobId);
+    const mark = s.office.marks.find(m => m.job === jobId);
+    if (mark) {
+      mark.good = false;
+      if (!mark.faults.includes('escape')) mark.faults.push('escape');
+    }
     if (profileOf(s, job.customer, job.family)?.escapeCostsNextOrder) {
       s.office.skipOffers[job.customer] = (s.office.skipOffers[job.customer] ?? 0) + 1;
     }
@@ -449,9 +454,25 @@ export function deliveryScore(start: number, deliveries: boolean[]): number {
   return round((start * (SCORE_WINDOW - recent.length) + good) / SCORE_WINDOW);
 }
 
-function recordDelivery(s: SimState, job: Job, good: boolean): void {
+function recordDelivery(s: SimState, job: Job, good: boolean, short: boolean): void {
   const customer = job.customer;
+  const wait = longestWait(s, job.id);
+  // Outside a projection the job's waits are done with; a projection reads them after its run.
+  if (s.flow.waitFrom === undefined) delete s.flow.waited[job.id];
   if (!s.customers.some(c => c.id === customer)) return;
+  // The mark this delivery leaves on the shop's record, with why if it is a bad one (issue #96).
+  const daysLate = Math.max(0, (job.shippedDay ?? s.day) - job.promiseDay);
+  const mark: DeliveryMark = { job: job.id, customer, day: job.shippedDay ?? s.day, good, faults: [], daysLate };
+  if (daysLate > 0) mark.faults.push('late');
+  if (short) mark.faults.push('short');
+  if (wait) { mark.waitedAt = wait.station; mark.waitedHours = wait.hours; }
+  s.office.marks.push(mark);
+  if (s.office.marks.length > SCORE_WINDOW) s.office.marks.splice(0, s.office.marks.length - SCORE_WINDOW);
+  if (!good) {
+    const why = [daysLate > 0 ? `${daysLate} day${daysLate === 1 ? '' : 's'} late` : '', short ? 'short' : ''].filter(Boolean).join(' and ');
+    const where = wait ? ` Its longest wait was at ${s.stations.find(st => st.id === wait.station)?.name ?? wait.station}: ${(wait.hours / 24).toFixed(1)} days.` : '';
+    s.flow.events.push(`${job.id} counts against the record: shipped ${why}.${where}`);
+  }
   const list = (s.office.deliveries[customer] ??= []);
   const jobs = (s.office.deliveryJobs[customer] ??= []);
   list.push(good);
