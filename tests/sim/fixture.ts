@@ -172,3 +172,50 @@ export const shiftRules = (): ScenarioRules => ({
   secondShiftPremium: 0.2,
   overtimeRate: 1.5,
 });
+
+/**
+ * A three-station shop for the yield rules (issue #5): a mill, a bench and an inspection station, one
+ * person and 40 h a week each. A part takes 1 h at the mill, 1 h at the bench and 0.5 h to inspect.
+ * Mill defects are scrap; bench defects are reworked at the bench. The rates and the catch rate are
+ * the test's to set: 0 and 1 make a rule certain, which no real number would be.
+ */
+export function yieldShop(o: { millDefect?: number; benchDefect?: number; catchRate?: number; jobs?: { quantity: number; promiseDay?: number }[]; material?: number } = {}): StartingShop {
+  const part: PartFamily = {
+    id: 'part',
+    name: 'Part',
+    materialCostPerPart: o.material ?? 10,
+    route: [
+      stepAt('mill', 1, { label: 'machining', baseDefectRate: o.millDefect ?? 0 }),
+      stepAt('bench', 1, { label: 'hand finish', baseDefectRate: o.benchDefect ?? 0, onDefect: 'rework', reworkToStep: 1 }),
+      stepAt('inspect', 0.5, { label: 'inspection', catchRate: o.catchRate ?? 1, required: false }),
+    ],
+  };
+  return {
+    cash: 10_000,
+    stations: [
+      station({ id: 'mill', name: 'Mill', process: 'mill' }),
+      station({ id: 'bench', name: 'Bench', process: 'bench', kind: 'bench' }),
+      station({ id: 'inspect', name: 'Inspection', process: 'inspect', kind: 'inspection' }),
+    ],
+    crew: { mill: 1, bench: 1, inspect: 1 },
+    overheadPerTurn: 0,
+    families: [part],
+    customers: [{ id: 'C1', name: 'Client', deliveryScore: 0.8 }],
+    offers: [],
+    jobs: (o.jobs ?? [{ quantity: 8 }]).map((j, i) => ({ ...wonJob(`Y${i + 1}`, 'part', j.quantity), promiseDay: j.promiseDay ?? 999 })),
+  };
+}
+
+/** Rules for yieldShop: no wages, net-30 unless said, and the three yield numbers. */
+export const yieldRules = (o: Partial<ScenarioRules> = {}): ScenarioRules => ({
+  wages: {},
+  hireOptions: [],
+  customerProfiles: [],
+  paymentTermsDays: 30,
+  secondShiftPremium: 0.2,
+  overtimeRate: 1.5,
+  defectLoadRise: 0,
+  changeoverDefectFactor: 1,
+  escapeReportDays: 10,
+  ...o,
+});

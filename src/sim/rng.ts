@@ -15,6 +15,13 @@ export function nextRandom(state: number): { value: number; state: number } {
   return { value: ((t ^ (t >>> 14)) >>> 0) / 4294967296, state: a };
 }
 
+/** The next draw from a game's own generator, 0 up to 1. Advances the state kept in the game. */
+export function draw(s: { rngState: number }): number {
+  const r = nextRandom(s.rngState);
+  s.rngState = r.state;
+  return r.value;
+}
+
 export function createRng(seed: number): Rng {
   let a = seed >>> 0;
   return () => {

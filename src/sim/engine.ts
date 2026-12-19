@@ -10,11 +10,12 @@ import {
   type Station,
   type Tick,
 } from '../shared/game';
-import { accrueOvertime, addHire, addPerson, collectReceipts, letGo, money, payOvertime, payWages, quote, refreshOffers, setOvertime, shipFinishedJobs } from './cash';
+import { accrueOvertime, addHire, addPerson, collectReceipts, letGo, money, payOvertime, payWages, quote, refreshOffers, reportEscapes, setOvertime, shipFinishedJobs, shipShort } from './cash';
 import { shiftCrew } from './calendar';
 import { computeLoads, crewFactor, findBottleneck, forwardHours, queuedLots, routeLot, stationHoursAt, workStation, round } from './flow';
 import { rulesFor } from './scenario';
-import { MoveError, type ScenarioRules, type SimState } from './types';
+import { MoveError, type DoneLot, type ScenarioRules, type SimState } from './types';
+import { completeStep, remake, yieldOf } from './yield';
 
 const clone = <T>(x: T): T => structuredClone(x);
 
@@ -83,6 +84,9 @@ export function createGame(start: StartingShop, seed: number, rules: ScenarioRul
       lastAvailable: {},
       events: [],
       nextLot: 0,
+      hidden: {},
+      reworkReturn: {},
+      escapeDue: {},
     },
     office: {
       rules: clone(rules),
@@ -92,6 +96,9 @@ export function createGame(start: StartingShop, seed: number, rules: ScenarioRul
       poolUsed: {},
       overtimeDue: {},
       deliveries: {},
+      deliveryJobs: {},
+      skipOffers: {},
+      yieldBy: {},
       startScore: Object.fromEntries(start.customers.map(c => [c.id, c.deliveryScore])),
       nextOffer: 0,
     },
@@ -166,6 +173,12 @@ export function applyMove(state: SimState, move: ShopMove): SimState {
     case 'let-go':
       letGo(s, move.person);
       break;
+    case 'remake':
+      remake(s, move.job);
+      break;
+    case 'ship-short':
+      shipShort(s, move.job);
+      break;
     case 'quote':
       quote(s, move.offer, move.pricePerPart, move.promiseDay);
       break;
@@ -203,6 +216,7 @@ function release(s: SimState, jobId: string, lotSize: number, platesPerLot?: num
   s.cash -= material;
   s.ledger.push({ turn: s.turn, kind: 'material', amount: -material, job: job.id });
   job.status = 'released';
+  yieldOf(s, fam.id).started += job.quantity;
   for (let left = job.quantity; left > 0; left -= size) {
     s.flow.nextLot += 1;
     const lot: Lot = { id: `L${s.flow.nextLot}`, job: job.id, step: 0, quantity: Math.min(size, left), station: null, knownDefects: 0, inWork: false };
@@ -257,16 +271,17 @@ function buyStation(s: SimState, proto: Station): void {
  * and finished jobs ship. At midnight customers whose invoices are due pay.
  */
 function tickOnce(s: SimState): void {
+  const back: DoneLot[] = [];
   for (const lot of s.lots) {
     const due = s.flow.outsideDue[lot.id];
     if (due !== undefined && s.tick >= due) {
       delete s.flow.outsideDue[lot.id];
       s.flow.events.push(`${lot.id} came back from outside.`);
-      lot.step += 1;
-      routeLot(s, lot);
+      back.push({ lot, station: null, changeover: false });
     }
   }
-  const done: Lot[] = [];
+  for (const d of back) completeStep(s, d);
+  const done: DoneLot[] = [];
   for (const st of s.stations) {
     const avail = stationHoursAt(s, st, s.tick);
     accrueOvertime(s, st, s.tick);
@@ -276,13 +291,15 @@ function tickOnce(s: SimState): void {
     s.flow.weekWorked[st.id] = (s.flow.weekWorked[st.id] ?? 0) + worked;
   }
   s.tick += 1;
-  for (const lot of done) {
-    lot.step += 1;
-    routeLot(s, lot);
-  }
+  // Each finished lot's step makes its defects, an inspection finds some, and the lot moves on (yield.ts).
+  for (const d of done) completeStep(s, d);
   s.day = Math.floor(s.tick / 24);
   shipFinishedJobs(s);
-  if (s.tick % 24 === 0) collectReceipts(s);
+  if (s.tick % 24 === 0) {
+    // Reported escapes come off an invoice before it is collected.
+    reportEscapes(s);
+    collectReceipts(s);
+  }
   if (s.tick % TICKS_PER_WEEK === 0) endWeek(s);
 }
 

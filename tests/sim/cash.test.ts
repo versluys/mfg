@@ -361,12 +361,18 @@ describe('Option A, the real starting shop', () => {
   it('the opening book, released whole in week 1, ships and is paid: replay gives the same ledger', () => {
     let s = createGame(optionA, 5);
     for (const j of s.jobs) s = applyMove(s, { type: 'release', job: j.id, lotSize: 12, platesPerLot: 1 });
-    for (let w = 0; w < 12; w++) s = run(s);
+    for (let w = 0; w < 12; w++) {
+      // Scrap leaves jobs short (issue #5); here each is shipped as it is at the next review.
+      for (const j of s.jobs.filter(x => x.status === 'short')) s = applyMove(s, { type: 'ship-short', job: j.id });
+      s = run(s);
+    }
     const shipped = s.jobs.filter(j => j.shippedDay !== undefined);
     expect(shipped.length).toBe(5);
-    expect(s.jobs.filter(j => j.status === 'paid').length).toBeGreaterThan(0);
+    const paid = s.jobs.filter(j => j.status === 'paid');
+    expect(paid.length).toBeGreaterThan(0);
+    // Each customer paid for the parts that shipped, less the ones it reported defective before paying.
     expect(s.ledger.filter(e => e.kind === 'receipt').reduce((n, e) => n + e.amount, 0)).toBe(
-      s.jobs.filter(j => j.status === 'paid').reduce((n, j) => n + j.quantity * j.pricePerPart, 0),
+      paid.reduce((n, j) => n + ((j.shippedQuantity ?? 0) - (j.escapesReported ?? 0)) * j.pricePerPart, 0),
     );
     // Every dollar that moved is in the ledger.
     expect(s.cash).toBe(optionA.cash + s.ledger.reduce((n, e) => n + e.amount, 0));
