@@ -447,6 +447,11 @@ export interface ShopView {
   rivals?: RivalShop[];
   /** The owner's selling hours and the shop's reach. */
   selling?: Selling;
+  /** The shop's own delivery record as buyers on the board see it (design 5.2): the share of its last
+   *  10 jobs, for any customer, shipped by the promised date, complete, and with no reported escape.
+   *  A shop with no record starts at 0.80. It sets the risk markup on every board bid, so a screen can
+   *  show a bid as the buyer will price it. Optional until the sim fills it. */
+  deliveryScore?: number;
   /** Plain-language account of what happened last turn, with numbers. No advice. */
   lastTurnEvents: string[];
 }
@@ -455,7 +460,7 @@ export interface ShopView {
  * The sim's full state. Only src/sim/ reads the hidden fields. Same seed plus the same move log
  * reproduces it exactly.
  */
-export interface ShopState extends Omit<ShopView, 'offers' | 'loads' | 'bottleneck' | 'labor' | 'people' | 'yield' | 'board' | 'bids' | 'awards' | 'rivals' | 'selling' | 'lastTurnEvents'> {
+export interface ShopState extends Omit<ShopView, 'offers' | 'loads' | 'bottleneck' | 'labor' | 'people' | 'yield' | 'board' | 'bids' | 'awards' | 'rivals' | 'selling' | 'deliveryScore' | 'lastTurnEvents'> {
   offers: JobOffer[];
   /** Defective parts in each lot that no inspection has found yet. */
   hiddenDefects: Record<LotId, number>;
