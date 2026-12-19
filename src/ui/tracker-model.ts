@@ -36,6 +36,10 @@ export interface Chip {
   level: number;
   /** What the chip says in words. */
   text: string;
+  /** Parts back at an earlier step to fix a defect inspection found. */
+  rework: boolean;
+  /** A make-up lot, released to replace scrap. */
+  makeup: boolean;
 }
 
 export interface TrackRow {
@@ -49,6 +53,8 @@ export interface TrackRow {
   released: boolean;
   /** True when "Released" goes on the lower line of names: the line the first stop is not on. */
   startLow: boolean;
+  /** True when every lot is through and scrap has left the job short: it waits for the player. */
+  short: boolean;
 }
 
 /** A step's name cut to its first phrase: "stress relief on plate" gives "stress relief". */
@@ -60,9 +66,10 @@ export function shortStep(label: string): string {
 /** How far before a stop a waiting lot sits, as a share of the gap between stops. */
 const BEFORE = 0.46;
 
-/** Jobs still in the shop, in the Jobs panel's order: won and not yet released, or released and not yet shipped. */
+/** Jobs still in the shop, in the Jobs panel's order: won and not yet released, released and not yet
+ *  shipped, or short at the dock. */
 export function trackRows(view: ShopView): TrackRow[] {
-  return view.jobs.filter(j => j.status === 'won' || j.status === 'released').map(job => {
+  return view.jobs.filter(j => j.status === 'won' || j.status === 'released' || j.status === 'short').map(job => {
     const fam = view.families.find(f => f.id === job.family);
     const route = fam?.route ?? [];
     const n = route.length;
@@ -93,13 +100,14 @@ export function trackRows(view: ShopView): TrackRow[] {
       const level = taken.get(key) ?? (state === 'work' || state === 'out' ? 0 : 1);
       taken.set(key, level + 1);
       const what = stops[l.step]?.label ?? '';
-      const text = done ? `${l.quantity} through every step, waiting for the rest of the job`
-        : state === 'out' ? `${l.quantity} out at ${what}`
-        : state === 'work' ? `${l.quantity} in work at ${what}`
-        : `${l.quantity} waiting for ${what}`;
-      return { lot: l.id, quantity: l.quantity, step: l.step, state, x, level, text };
+      const kind = l.rework ? ' for rework' : l.makeup ? ' (make-up lot)' : '';
+      const text = done ? (job.status === 'short' ? `${l.quantity} good, at the dock` : `${l.quantity} through every step, waiting for the rest of the job`)
+        : state === 'out' ? `${l.quantity} out at ${what}${kind}`
+        : state === 'work' ? `${l.quantity} in work at ${what}${kind}`
+        : `${l.quantity} waiting for ${what}${kind}`;
+      return { lot: l.id, quantity: l.quantity, step: l.step, state, x, level, text, rework: l.rework === true, makeup: l.makeup === true };
     });
-    return { job, color: familyColor(view, job.family), parts: `${job.quantity} ${partsNoun(fam, job.quantity)}`, stops, chips, daysLeft: job.promiseDay - view.day, released: job.status === 'released', startLow: !(stops[0]?.low ?? true) };
+    return { job, color: familyColor(view, job.family), parts: `${job.quantity} ${partsNoun(fam, job.quantity)}`, stops, chips, daysLeft: job.promiseDay - view.day, released: job.status !== 'won', startLow: !(stops[0]?.low ?? true), short: job.status === 'short' };
   });
 }
 
@@ -113,8 +121,15 @@ export interface RecordRow {
   againstPromise: number;
   /** Parts scrapped on this job, or null while the sim reports no scrap. */
   scrapped: number | null;
-  /** Parts the job started with. */
+  /** Parts released for the job, make-up parts included. */
   started: number;
+  /** Parts that shipped, and parts the customer ordered. They differ when the job shipped short. */
+  shipped: number;
+  ordered: number;
+  /** Parts sent back for rework along the way. */
+  reworked: number;
+  /** Shipped parts the customer has reported defective so far. */
+  escapes: number;
   paid: boolean;
   /** Invoice amount: what is owed, or what was paid. */
   amount: number | null;
@@ -138,7 +153,11 @@ export function recordRows(view: ShopView): RecordRow[] {
         shippedDay: job.shippedDay,
         againstPromise: job.shippedDay - job.promiseDay,
         scrapped: job.scrappedParts ?? null,
-        started: job.quantity,
+        started: job.quantity + (job.remadeParts ?? 0),
+        shipped: job.shippedQuantity ?? job.quantity,
+        ordered: job.quantity,
+        reworked: job.reworkedParts ?? 0,
+        escapes: job.escapesReported ?? 0,
         paid: job.status === 'paid',
         amount: owed?.amount ?? receipt?.amount ?? null,
         dueDay: owed?.dueDay ?? null,
@@ -155,6 +174,10 @@ export interface RecordTotals {
   /** Parts scrapped across the record, or null while the sim reports no scrap. */
   scrapped: number | null;
   started: number;
+  /** Jobs that shipped with fewer parts than ordered. */
+  shortJobs: number;
+  /** Shipped parts customers have reported defective. */
+  escapes: number;
 }
 
 export function recordTotals(rows: RecordRow[]): RecordTotals {
@@ -165,6 +188,8 @@ export function recordTotals(rows: RecordRow[]): RecordTotals {
     late: rows.filter(r => r.againstPromise > 0).length,
     scrapped: known.length ? known.reduce((a, r) => a + (r.scrapped ?? 0), 0) : null,
     started: known.reduce((a, r) => a + r.started, 0),
+    shortJobs: rows.filter(r => r.shipped < r.ordered).length,
+    escapes: rows.reduce((a, r) => a + r.escapes, 0),
   };
 }
 
@@ -177,6 +202,6 @@ export function againstText(d: number): string {
 
 /** Changes whenever the tracker has something new to draw. */
 export function trackerKey(view: ShopView): string {
-  return `${view.day}|${view.bottleneck}|` + view.jobs.map(j => `${j.id}:${j.status}:${j.scrappedParts ?? '-'}`).join(',') + '|' +
-    view.lots.map(l => `${l.id}@${l.station}:${l.step}:${l.inWork ? 1 : 0}:${l.quantity}`).join(',');
+  return `${view.day}|${view.bottleneck}|` + view.jobs.map(j => `${j.id}:${j.status}:${j.scrappedParts ?? '-'}:${j.reworkedParts ?? 0}:${j.escapesReported ?? 0}`).join(',') + '|' +
+    view.lots.map(l => `${l.id}@${l.station}:${l.step}:${l.inWork ? 1 : 0}:${l.quantity}:${l.rework ? 'r' : ''}`).join(',');
 }

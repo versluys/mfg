@@ -194,7 +194,7 @@ export function mount(root: HTMLElement, game: GameSource): void {
     const dk = dashboardKey(v);
     if (force || dk !== dKey) { dKey = dk; dashBox.replaceChildren(dashboard(v, scrap)); strip.replaceChildren(...dashStrip(v)); }
     const jk = jobsKey(v);
-    if (force || jk !== jKey) { jKey = jk; jobsBox.replaceChildren(jobsPanel(v, submit)); }
+    if (force || jk !== jKey) { jKey = jk; jobsBox.replaceChildren(jobsPanel(v, submit, m => game.preview(m))); }
     const ck = `${v.turn}|${v.cash}|${v.receivables.length}`;
     if (force || ck !== cKey) { cKey = ck; cashBox.replaceChildren(h('h2', {}, 'Cash by week'), cashTimeline(v, Math.max(300, widthOf(cashBox, 374) - 2), isCompact() ? 210 : 220)); }
   }

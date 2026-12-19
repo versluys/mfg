@@ -12,9 +12,15 @@ function started(): GameSource {
   return g;
 }
 
+/** Ship any job that scrap has left short, as it is, so the game keeps moving (the sim never does it itself). */
+function shipShort(g: GameSource): void {
+  for (const j of g.view().jobs) if (j.status === 'short') expect(g.submit({ type: 'ship-short', job: j.id })).toBeNull();
+}
+
 /** Step the clock, passing through week reviews, and call `see` on every view along the way. */
 function play(g: GameSource, hours: number, every: number, see: (v: ShopView) => void): void {
   for (let t = 0; t < hours; t += every) {
+    shipShort(g);
     if (g.view().phase === 'week-review') g.submit({ type: 'end-turn' });
     g.step(every);
     see(g.view());
@@ -122,7 +128,7 @@ describe('where each lot stands', () => {
 describe('the shipped record', () => {
   it('a shipped job leaves the bars and joins the record with its ship day, promise and payment', () => {
     const g = started();
-    play(g, 6 * TICKS_PER_WEEK, TICKS_PER_WEEK, () => {});
+    play(g, 7 * TICKS_PER_WEEK, 24, () => {});
     const v = g.view();
     const rows = recordRows(v);
     const shipped = v.jobs.filter(j => j.status === 'shipped' || j.status === 'paid');
@@ -134,11 +140,15 @@ describe('the shipped record', () => {
       const job = v.jobs.find(j => j.id === r.job.id)!;
       expect(r.shippedDay).toBe(job.shippedDay);
       expect(r.againstPromise).toBe(job.shippedDay! - job.promiseDay);
-      expect(r.started).toBe(job.quantity);
+      expect(r.started).toBe(job.quantity + (job.remadeParts ?? 0));
+      expect(r.ordered).toBe(job.quantity);
+      expect(r.shipped).toBe(job.shippedQuantity ?? job.quantity);
       expect(r.customer).toBe(v.customers.find(c => c.id === job.customer)!.name);
-      expect(r.amount).toBe(job.quantity * job.pricePerPart);
+      // The invoice is for the parts that shipped, less any the customer has reported defective.
+      const billed = (r.shipped - r.escapes) * job.pricePerPart;
+      if (billed > 0) expect(r.amount).toBe(billed);
       if (job.status === 'paid') expect(r).toMatchObject({ paid: true, dueDay: null });
-      else expect(r).toMatchObject({ paid: false, dueDay: job.shippedDay! + 30 });
+      else if (billed > 0) expect(r).toMatchObject({ paid: false, dueDay: job.shippedDay! + 30 });
     }
   });
 
@@ -156,15 +166,32 @@ describe('the shipped record', () => {
   it('says scrap is not known while the sim reports none, and counts it once it does', () => {
     const g = started();
     play(g, 6 * TICKS_PER_WEEK, TICKS_PER_WEEK, () => {});
-    const v = g.view();
+    const played = g.view();
+    // A view from a sim that reports no scrap: the field is absent.
+    const v: ShopView = { ...played, jobs: played.jobs.map(({ scrappedParts: _none, ...j }) => j) };
     const rows = recordRows(v);
+    expect(rows.length).toBeGreaterThan(0);
     expect(rows.every(r => r.scrapped === null)).toBe(true);
     expect(recordTotals(rows)).toMatchObject({ scrapped: null, started: 0 });
-    // The contract's field, filled the way issue #5 will fill it.
+    // The contract's field, filled.
     const withScrap: ShopView = { ...v, jobs: v.jobs.map(j => (j.shippedDay === undefined ? j : { ...j, scrappedParts: 2 })) };
     const rows2 = recordRows(withScrap);
     expect(rows2.every(r => r.scrapped === 2)).toBe(true);
     expect(recordTotals(rows2)).toMatchObject({ scrapped: 2 * rows2.length, started: rows2.reduce((a, r) => a + r.started, 0) });
+  });
+
+  it('says what shipped short, what was reworked and what the customer reported', () => {
+    const g = started();
+    play(g, 5 * TICKS_PER_WEEK, 24, () => {});
+    const v = g.view();
+    const first = v.jobs.find(j => j.shippedDay !== undefined)!;
+    const marked: ShopView = { ...v, jobs: v.jobs.map(j => (j.id === first.id ? { ...j, shippedQuantity: j.quantity - 3, scrappedParts: 4, remadeParts: 1, reworkedParts: 2, escapesReported: 1 } : j)) };
+    const row = recordRows(marked).find(r => r.job.id === first.id)!;
+    expect(row).toMatchObject({ ordered: first.quantity, shipped: first.quantity - 3, started: first.quantity + 1, scrapped: 4, reworked: 2, escapes: 1 });
+    const all = recordRows(marked);
+    expect(recordTotals(all)).toMatchObject({ shortJobs: all.filter(r => r.shipped < r.ordered).length, escapes: all.reduce((n, r) => n + r.escapes, 0) });
+    expect(recordTotals(all).shortJobs).toBeGreaterThanOrEqual(1);
+    expect(recordTotals(all).escapes).toBeGreaterThanOrEqual(1);
   });
 });
 

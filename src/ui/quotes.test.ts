@@ -9,6 +9,8 @@ import { createSource, type GameSource } from './source';
 
 /** Run the clock to the next week review. */
 function week(g: GameSource): void {
+  // A job that scrap has left short is shipped as it is, so the game keeps moving.
+  for (const j of g.view().jobs) if (j.status === 'short') expect(g.submit({ type: 'ship-short', job: j.id })).toBeNull();
   expect(g.submit({ type: 'end-turn' })).toBeNull();
   g.step(TICKS_PER_WEEK);
   expect(g.view().phase).toBe('week-review');
@@ -113,7 +115,8 @@ describe('owed to the shop', () => {
       const job = v.jobs.find(j => j.id === r.job)!;
       expect(job.status).toBe('shipped');
       expect(r.customer).toBe(v.customers.find(c => c.id === job.customer)!.name);
-      expect(r.amount).toBe(job.quantity * job.pricePerPart);
+      // What shipped, less what the customer has reported defective (the same as the order when nothing was lost).
+      expect(r.amount).toBe(((job.shippedQuantity ?? job.quantity) - (job.escapesReported ?? 0)) * job.pricePerPart);
       expect(r.dueDay).toBe(job.shippedDay! + 30);
       expect(r.inDays).toBe(r.dueDay - v.day);
     }
