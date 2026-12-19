@@ -1,22 +1,26 @@
-// The week review: the clock stops at the end of each week. Three tabs: what happened (numbers, no
+// The week review: the clock stops at the end of each week. Four tabs: what happened (numbers, no
 // advice), the quote desk (cost buildup from the shop's own hours, yield and queues, with the cash
-// timing of the job; quotes are sent here and answered at once), and upgrades. The review also keeps
+// timing of the job; quotes are sent here and answered at once), the crew (who works where, hiring,
+// letting go and overtime; crew.ts), and upgrades (buying stations). The review also keeps
 // the shop's quote log and lists what customers owe. Continue resumes the clock. On a phone the review fills the
 // screen, the tabs span its width, a Floor button hides it to look at the shop, and wide tables
 // stack one row per card (styles.css, .tbl.stack).
 import type { LedgerKind, ShopMove, Station, ShopView } from '../shared/game';
 import { cashTimeline } from './cash-timeline';
+import { crewTab, type CrewTabState } from './crew';
 import { annotate, h, num, pct, stacked, term, usd } from './dom';
 import { isCompact } from './layout';
 import { crewText } from './load';
-import { overtimeSwitch } from './overtime';
 import { BN_TIP, EMPTY_BOOK, emptyBook } from './panels';
 import { partsNoun, shortName } from './palette';
 import { estimateQuote, weeklyHours } from './quote-math';
 import { noteAnswers, owedRows, quoteRows, type QuoteAnswer } from './quotes';
 
 type Submit = (m: ShopMove) => void;
-export type ReviewTab = 'summary' | 'quote' | 'upgrades';
+type Preview = (m: ShopMove) => ShopView | string;
+export type ReviewTab = 'summary' | 'quote' | 'crew' | 'upgrades';
+/** The tabs in order, each with its label and its key. */
+export const REVIEW_TABS: [ReviewTab, string, string][] = [['summary', 'What happened', 's'], ['quote', 'Quote desk', 'q'], ['crew', 'Crew', 'c'], ['upgrades', 'Upgrades', 'u']];
 
 export interface ReviewState {
   tab: ReviewTab;
@@ -25,6 +29,8 @@ export interface ReviewState {
   promise: string;
   /** The customer's answer to each quote the shop has sent, by job id. */
   answers: Record<string, QuoteAnswer>;
+  /** The Crew tab's own state: who the player has asked to let go. */
+  crew: CrewTabState;
 }
 
 const KIND_LABEL: Record<LedgerKind, string> = {
@@ -37,16 +43,18 @@ function chartWidth(): number {
   return isCompact() ? Math.max(300, Math.min(1090, window.innerWidth - 28)) : 1090;
 }
 
-export function review(view: ShopView, rs: ReviewState, submit: Submit, onContinue: () => void, rerender: () => void, onHide: () => void): HTMLElement {
+export function review(view: ShopView, rs: ReviewState, submit: Submit, preview: Preview, onContinue: () => void, rerender: () => void, onHide: () => void): HTMLElement {
   noteAnswers(view, rs.answers);
-  const tabs: [ReviewTab, string, string][] = [['summary', 'What happened', 's'], ['quote', 'Quote desk', 'q'], ['upgrades', 'Upgrades', 'u']];
-  const tabBar = h('div', { class: 'tabs', role: 'tablist' }, tabs.map(([id, label, key]) =>
+  const tabBar = h('div', { class: 'tabs', role: 'tablist' }, REVIEW_TABS.map(([id, label, key]) =>
     h('button', {
       type: 'button', role: 'tab', 'aria-selected': rs.tab === id ? 'true' : 'false', class: rs.tab === id ? 'tab on' : 'tab',
-      title: `${label} (${key.toUpperCase()})`, onclick: () => { rs.tab = id; rerender(); },
+      title: `${label} (${key.toUpperCase()})`, onclick: () => { rs.tab = id; rs.crew.letGo = null; rerender(); },
     }, label, h('kbd', {}, key.toUpperCase()))));
 
-  const body = rs.tab === 'summary' ? summary(view, rs) : rs.tab === 'quote' ? quoteDesk(view, rs, submit, rerender) : upgrades(view, submit);
+  const body = rs.tab === 'summary' ? summary(view, rs)
+    : rs.tab === 'quote' ? quoteDesk(view, rs, submit, rerender)
+      : rs.tab === 'crew' ? crewTab(view, rs.crew, submit, preview, rerender)
+        : upgrades(view, submit);
   const title = view.tick === 0 ? 'Week 1, before the clock starts' : `End of week ${view.turn - 1}`;
   return h('div', { class: 'review', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
     h('header', {},
@@ -140,7 +148,7 @@ function summary(view: ShopView, rs: ReviewState): HTMLElement {
       owedTable(view),
       h('h2', {}, 'Customers'),
       h('table', { class: 'tbl narrow' }, h('tbody', {}, view.customers.map(c =>
-        h('tr', {}, h('td', {}, c.name), h('td', { class: 'num', title: 'Share of recent deliveries on time with no reported escapes' }, `delivery score ${pct(c.deliveryScore)}`)))))));
+        h('tr', {}, h('td', {}, c.name, c.business ? h('span', { class: 'small muted business' }, c.business) : null), h('td', { class: 'num', title: 'Share of recent deliveries on time with no reported escapes' }, `delivery score ${pct(c.deliveryScore)}`)))))));
 }
 
 function quoteDesk(view: ShopView, rs: ReviewState, submit: Submit, rerender: () => void): HTMLElement {
@@ -155,6 +163,7 @@ function quoteDesk(view: ShopView, rs: ReviewState, submit: Submit, rerender: ()
     },
     h('strong', {}, `${o.quantity} ${fam?.name.toLowerCase() ?? o.family}`), h('br'),
     h('span', { class: 'small' }, cust?.name ?? o.customer), h('br'),
+    cust?.business ? h('span', { class: 'small muted' }, cust.business) : null, cust?.business ? h('br') : null,
     h('span', { class: 'small muted' }, `needed day ${o.needDay}, closes end of week ${o.expiresTurn}`));
   }) : h('p', { class: 'muted' }, 'No open offers this week.'));
 
@@ -270,27 +279,6 @@ function upgrades(view: ShopView, submit: Submit): HTMLElement {
             h('td', {}, h('button', { type: 'button', class: 'mini wide', disabled: price > view.cash, onclick: () => submit({ type: 'buy-station', station: st }) }, 'Buy')));
         }))))),
     h('section', { class: 'col' },
-      h('h2', {}, 'Hire a person for a station'),
-      stacked(h('table', { class: 'tbl stack' },
-        h('thead', {}, h('tr', {}, h('th', {}, 'Station'), h('th', { class: 'num' }, 'Crew now'), h('th', { class: 'num' }, 'Hours a week now'),
-          h('th', { class: 'num', title: 'The shift the next person would work. A station has room for a set number of people at once; a person beyond that works the second shift, weekdays from 16:00, for more pay.' }, 'Next person works'),
-          h('th', { class: 'num', title: 'Paid every week. The first week is paid at hiring.' }, 'Wage a week'), h('th', {}))),
-        h('tbody', {}, view.stations.filter(st => st.needsOperator && st.cycleHours === undefined).map(st => {
-          const lab = view.labor?.find(l => l.station === st.id);
-          const next = lab?.nextHire;
-          const full = lab !== undefined && next === undefined;
-          return h('tr', {},
-            h('td', { title: st.name }, annotate(shortName(st.name))),
-            h('td', { class: 'num' }, crewText(view, st)),
-            h('td', { class: 'num' }, `${weeklyHours(view, st)} h`),
-            h('td', { class: 'num' }, full ? 'no room, both shifts full' : next ? (next.shift === 'second' ? 'second shift, from 16:00' : 'day shift') : ''),
-            h('td', { class: 'num' }, next ? usd(next.wagePerTurn) : ''),
-            h('td', {}, h('button', { type: 'button', class: 'mini wide', disabled: full, 'aria-label': `Hire a person for ${st.name}`, onclick: () => submit({ type: 'hire-operator', station: st.id }) }, 'Hire')));
-        })))),
-      h('p', { class: 'small muted' }, `Cash now ${usd(view.cash)}. Each person adds the station\u2019s base hours on their own shift.`),
-      view.labor ? h('h2', {}, 'Weekend overtime') : null,
-      view.labor ? h('div', { class: 'otlist' }, view.stations.map(st => {
-        const box = overtimeSwitch(view, st, submit);
-        return box ? h('div', { class: 'otrow' }, h('strong', {}, annotate(shortName(st.name))), box) : null;
-      })) : null));
+      h('h2', {}, 'People'),
+      h('p', { class: 'muted' }, `A bought station starts with nobody to run it. Hiring, letting go and weekend overtime are on the Crew tab. Cash now ${usd(view.cash)}.`)));
 }

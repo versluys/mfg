@@ -373,6 +373,22 @@ footer .tapkeys { display: none; }
 .otlist .otrow { border-top: 1px solid var(--rule); padding: 6px 0 4px; }
 .otlist .otrow .otbox { margin-top: 2px; }
 .hud .otbox { border-top: 1px solid var(--rule); padding-top: 6px; margin-top: 6px; }
+/* The Crew tab (issue #69): a roster for each station, with hiring and overtime beside it. */
+.crewtotals { margin: 10px 0 4px; }
+.crewgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 28px; align-items: start; }
+.crewst h2 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+.crewsum { font-weight: 400; }
+.crewtbl td.act { text-align: right; white-space: nowrap; }
+.crewtbl tr.asking td { background: var(--sel); }
+.crewtbl td.confirmcell { background: var(--sel); border-left: 3px solid var(--red); padding: 8px 12px; }
+.leavefacts { margin: 0 0 8px; padding-left: 18px; display: block; columns: auto; }
+.leavefacts li { margin-bottom: 2px; }
+.crewtbl td:first-child:not(.confirmcell) { white-space: nowrap; }
+.confirmacts { display: flex; flex-wrap: wrap; gap: 8px; }
+.mini.danger { background: var(--red); border-color: var(--red); color: #fff; }
+.hireline { display: flex; align-items: center; gap: 10px; margin: 8px 0 2px; }
+.crewst .otbox { border-bottom: 1px solid var(--rule); padding-bottom: 8px; }
+.business { display: block; }
 /* The customer's answers to quotes sent in this review, and the shop's quote log (issue #48). */
 .answers { border: 1px solid var(--ink); border-left-width: 4px; background: var(--sheet); padding: 6px 10px; }
 .answers p { margin: 3px 0; }
@@ -472,7 +488,13 @@ footer .tapkeys { display: none; }
   .reviewacts { display: flex; gap: 6px; }
   .hidefloor { display: inline-block; }
   .review .primary { margin-left: 0; }
-  .review .tabs { order: 3; width: 100%; margin-left: 0; display: grid; grid-template-columns: repeat(3, 1fr); }
+  .review .tabs { order: 3; width: 100%; margin-left: 0; display: grid; grid-template-columns: repeat(4, 1fr); }
+  .crewgrid { grid-template-columns: 1fr; }
+  .tbl.stack.crewtbl td.act { text-align: right; }
+  .tbl.stack.crewtbl td.act::before { content: none; }
+  .tbl.stack.crewtbl td.confirmcell { text-align: left; font-weight: 400; padding: 8px 10px; }
+  .tbl.stack.crewtbl tr.confirmrow { border-color: var(--red); }
+  .hireline { align-items: flex-start; }
   .tab { padding: 0 4px; }
   kbd { display: none; }
   .reviewbody { padding: 6px 12px calc(16px + env(safe-area-inset-bottom)); }

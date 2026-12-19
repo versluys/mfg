@@ -14,7 +14,7 @@ import { isCompact, isPortrait, onLayoutChange, widthOf } from './layout';
 import { LoadBoard } from './loadboard';
 import { advance } from './pace';
 import { inspector, inspectorKey, jobsKey, jobsPanel } from './panels';
-import { review, type ReviewState } from './review';
+import { review, REVIEW_TABS, type ReviewState } from './review';
 import { Scene, type SceneMode } from './scene';
 import type { GameSource } from './source';
 import { installTips } from './tips';
@@ -34,7 +34,7 @@ export function clockLabel(tick: number, short = false): string {
 export function mount(root: HTMLElement, game: GameSource): void {
   let speed: number = 1;
   let selected: string | null = null;
-  const rs: ReviewState = { tab: 'summary', offer: null, price: '', promise: '', answers: {} };
+  const rs: ReviewState = { tab: 'summary', offer: null, price: '', promise: '', answers: {}, crew: { letGo: null } };
   /** Which panel is open as a full-screen sheet on a phone. Desktop shows both panels at once. */
   let sheet: 'station' | 'jobs' | null = null;
   /** On a phone the week review can be hidden to look at the floor; the clock stays stopped. */
@@ -202,7 +202,7 @@ export function mount(root: HTMLElement, game: GameSource): void {
   function renderReview(): void {
     const v = game.view();
     const keepFocus = document.activeElement?.id;
-    overlay.replaceChildren(review(v, rs, submit, cont, renderReview, hideReview));
+    overlay.replaceChildren(review(v, rs, submit, m => game.preview(m), cont, renderReview, hideReview));
     overlay.classList.add('open');
     document.body.classList.toggle('noscroll', isCompact());
     const again = keepFocus ? document.getElementById(keepFocus) : null;
@@ -224,6 +224,7 @@ export function mount(root: HTMLElement, game: GameSource): void {
     document.body.classList.remove('noscroll');
     reviewHidden = false;
     rs.tab = 'summary';
+    rs.crew.letGo = null;
     if (speed === 0) setSpeed(lastSpeed);
     refreshPanels(true);
   }
@@ -236,8 +237,10 @@ export function mount(root: HTMLElement, game: GameSource): void {
     if (e.key === 'Escape' && selected && !overlay.classList.contains('open')) { select(null); return; }
     const reviewing = overlay.classList.contains('open');
     if (reviewing) {
-      const tab = ({ s: 'summary', q: 'quote', u: 'upgrades' } as const)[e.key.toLowerCase() as 's' | 'q' | 'u'];
-      if (tab) { rs.tab = tab; renderReview(); e.preventDefault(); }
+      // Esc takes back a let-go that is waiting for its answer.
+      if (e.key === 'Escape' && rs.crew.letGo) { rs.crew.letGo = null; renderReview(); e.preventDefault(); return; }
+      const tab = e.ctrlKey || e.metaKey || e.altKey ? undefined : REVIEW_TABS.find(([, , key]) => key === e.key.toLowerCase())?.[0];
+      if (tab) { rs.tab = tab; rs.crew.letGo = null; renderReview(); e.preventDefault(); }
       else if (e.key === 'Enter' && t.tagName !== 'BUTTON') { cont(); e.preventDefault(); }
       return;
     }
