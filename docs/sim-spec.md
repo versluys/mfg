@@ -340,6 +340,18 @@ Eric played the board and could not see his delivery record falling before it ha
 
 So it is the shop's own schedule: right about capacity and queues, blind to scrap. A job loses time against it whenever parts are scrapped or reworked. A job whose scrap has already left it short is projected to the day its last lot reaches the dock. A job that does not ship inside the horizon has no projected day, and its days late are counted to the horizon's last day. The state passed in is not changed and none of the game's random streams move, so a game replays the same whether or not the projection is ever asked for.
 
+## 8d. A hire at the owner's station (Eric, Dec 19; issue #100)
+
+A station the owner works part time can carry `hiredHoursPerTurn` (inspection in Option A: the owner's 15 h, a hired inspector's 40 h). At such a station:
+
+- **The first hire takes the owner's place.** The owner comes off the station's payroll (`office.ownerOff` keeps the owner's entry and hours), the hire takes the day shift at the day wage, and the station's `hoursPerTurn` becomes the hired hours. `nextHire` in the view says day shift before the hire is made.
+- **A second hire** works the second shift with the premium, as at any station with one person a shift. There is no room for a third.
+- **The owner off the station** is listed in the view's people with `off: true`, on no shift, paid nothing, and cannot be let go.
+- **Selling.** The owner's selling hours are capped at the owner's own hours a week (15) on the station or off it. Off the station they come out of no station: `Selling.station` is null and the station keeps all its hours.
+- **Letting the last hired person go** puts the owner back on the day shift and `hoursPerTurn` back to the owner's hours. Selling hours come out of the station again.
+
+Every other station, and a station with no `hiredHoursPerTurn`, is unchanged: a hire joins the people already there.
+
 ## 9. The player's view
 
 `buildView(state)` builds the view field by field. With a board (section 8b) it adds the requests the shop has seen, its own open bids, award notices, the other shops by name, processes and record, selling and reach, and the shop's own record; it never carries another shop's load, capacity, prices, reliability or unshipped jobs, a request the shop has not seen, a buyer it has not seen, or a buyer's `knowsAt`. It never carries hidden defects, hidden escapes, the RNG state, a customer's maximum price, the scenario's customer profiles, the scenario's list of people to hire, the payroll's own bookkeeping (who was paid through which week), `lastFamily`, the move log or the sim's flow and office bookkeeping. What the shop's own people cost is the player's to know: `labor` gives, for each crewed station, the people on each shift, the weekly wages, the cost of one overtime day and the shift and wage of the next hire (absent when both shifts are full or the scenario has nobody to hire). `overtime` gives the switch for each station. `lastTurnEvents` is a plain account of what happened since the clock last resumed: lots released, sent out, back, finished, jobs shipped and paid, quotes answered, offers posted and closed, and at each week boundary each station's hours worked, work waiting, the fixed costs, wages, cash and what customers owe. No advice.

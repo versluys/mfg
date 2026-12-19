@@ -47,7 +47,7 @@ function roster(view: ShopView, g: CrewGroup, ts: CrewTabState, submit: Submit, 
       const row = h('tr', { class: asking ? 'asking' : '' },
         h('td', {}, p.name),
         h('td', {}, p.role),
-        h('td', {}, p.shift === 'second' ? 'second, from 16:00' : 'day'),
+        h('td', {}, p.off ? 'off the station' : p.shift === 'second' ? 'second, from 16:00' : 'day'),
         h('td', { class: 'num' }, p.owner ? '' : String(p.yearsExperience)),
         h('td', { class: 'num' }, usd(p.wagePerTurn)),
         h('td', {}, sinceText(p, view)),
@@ -70,8 +70,10 @@ function alsoRuns(view: ShopView, g: CrewGroup): HTMLElement | null {
 
 function hireLine(g: CrewGroup, submit: Submit): HTMLElement {
   const next = g.labor.nextHire;
+  // At the station the owner works part time, the first hire takes the owner's place on days (issue #100).
+  const replaces = g.station.hiredHoursPerTurn !== undefined && g.people.some(p => p.owner && !p.off);
   const text = next
-    ? `Next person: ${shiftText(next.shift)}, ${usd(next.wagePerTurn)} a week. The first week is paid at hiring.`
+    ? `Next person: ${shiftText(next.shift)}, ${usd(next.wagePerTurn)} a week${replaces ? `, ${g.station.hiredHoursPerTurn} h a week in the owner\u2019s place. The owner steps off the station` : ''}. The first week is paid at hiring.`
     : 'No room for another person: both shifts are full.';
   return h('div', { class: 'hireline' },
     h('button', { type: 'button', class: 'mini wide', id: `hire-${g.station.id}`, disabled: !next, 'aria-label': `Hire a person for ${g.station.name}`, onclick: () => submit({ type: 'hire-operator', station: g.station.id }) }, 'Hire'),

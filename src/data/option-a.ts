@@ -106,6 +106,7 @@ const inspection: Station = {
   kind: 'inspection',
   process: 'inspection',
   hoursPerTurn: 15, // tuning: the owner's hours left after quoting and running the business (see PR on 15 h vs 40 h)
+  hiredHoursPerTurn: 40, // tuning: a hired inspector's week. Set by Eric, Dec 19 (issue #100): the hire works 40 h on days and the owner steps off
   setupHours: 0.25, // tuning: gauge and drawing change per family
   batchSize: 1, // tuning: one part at a time
   needsOperator: true, // tuning: per-station labor, the owner is this station's capacity

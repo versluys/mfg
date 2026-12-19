@@ -10,7 +10,7 @@
 // draws for offers or defects. A shop whose scenario has no board data has no board at all.
 import type { BuyerProfile, CustomerProfile, RivalProfile } from '../data/types';
 import { TICKS_PER_WEEK, type BoardAward, type BoardBid, type BoardRfq, type CustomerId, type CustomerRecord, type Day, type EvaluatedBid, type FamilyId, type Job, type RivalShop, type Selling, type ShopId, type Station, type Usd } from '../shared/game';
-import { deliveryScore, money } from './cash';
+import { deliveryScore, money, ownerHours } from './cash';
 import { round } from './flow';
 import { draw } from './rng';
 import { MoveError, type BoardState, type RivalState, type SimState } from './types';
@@ -116,14 +116,20 @@ export function setSelling(s: SimState, hours: number): void {
   const b = s.office.board;
   if (!b) throw new MoveError('This shop has no board to sell on.');
   const st = ownerStation(s);
-  if (!st) throw new MoveError('This shop has no owner to sell.');
+  // While a hired person runs the owner's station the owner still has the same hours a week to
+  // sell, and they come out of no station (Eric, Dec 19: "Cap at 15"; issue #100).
+  const off = s.office.ownerOff;
+  if (!st && !off) throw new MoveError('This shop has no owner to sell.');
   if (!Number.isInteger(hours) || hours < 0) throw new MoveError('Selling hours must be a whole number, zero or more.');
-  if (hours > st.hoursPerTurn) throw new MoveError(`The owner has ${st.hoursPerTurn} h a week at ${st.name}. Selling cannot take more than that.`);
+  const max = ownerHours(s);
+  if (hours > max) throw new MoveError(st ? `The owner has ${max} h a week at ${st.name}. Selling cannot take more than that.` : `The owner has ${max} h a week. Selling cannot take more than that.`);
   b.sellingHours = hours;
   s.flow.events.push(
-    hours > 0
-      ? `The owner will sell ${hours} h a week and work ${st.hoursPerTurn - hours} h at ${st.name}.`
-      : `The owner stops selling and works all ${st.hoursPerTurn} h at ${st.name}.`,
+    st
+      ? hours > 0
+        ? `The owner will sell ${hours} h a week and work ${st.hoursPerTurn - hours} h at ${st.name}.`
+        : `The owner stops selling and works all ${st.hoursPerTurn} h at ${st.name}.`
+      : hours > 0 ? `The owner will sell ${hours} h a week.` : 'The owner stops selling.',
   );
 }
 
@@ -387,7 +393,7 @@ export function boardView(s: SimState): BoardView | null {
     bids: Object.values(b.bids),
     awards: b.awards,
     rivals: data.rivals.map(r => ({ id: r.id, name: r.name, processes: r.processes, deliveryScore: b.rivals[r.id]?.score ?? r.deliveryScore })),
-    selling: { hoursPerWeek: b.sellingHours, station: owner?.id ?? null, maxHours: owner?.hoursPerTurn ?? 0, reach: b.reach },
+    selling: { hoursPerWeek: b.sellingHours, station: owner?.id ?? null, maxHours: ownerHours(s), reach: b.reach },
     deliveryScore: shopScore(s),
   };
 }

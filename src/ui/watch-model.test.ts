@@ -132,9 +132,17 @@ describe('the bottleneck and the owner', () => {
 
   it('splits the owner\u2019s week between the station and selling', () => {
     const g = createSource(1);
-    expect(ownerWeek(g.view())).toEqual({ station: 'inspection', name: 'Inspection', atStation: 15, selling: 0 });
+    // Before any hire, the next inspector would take the day shift at the day wage.
+    expect(g.view().labor!.find(l => l.station === 'inspection')!.nextHire).toEqual({ shift: 'day', wagePerTurn: 1_600 });
+    expect(ownerWeek(g.view())).toEqual({ station: 'inspection', name: 'Inspection', atStation: 15, selling: 0, free: 0, text: '15 h Inspection, 0 h selling' });
     expect(g.submit({ type: 'set-selling', hours: 5 })).toBeNull();
-    expect(ownerWeek(g.view())).toMatchObject({ atStation: 10, selling: 5 });
+    expect(ownerWeek(g.view())).toMatchObject({ atStation: 10, selling: 5, text: '10 h Inspection, 5 h selling' });
+    // With an inspector hired the owner is off the station: the same 15 hours, none of them inspection's (issue #100).
+    expect(g.submit({ type: 'hire-operator', station: 'inspection' })).toBeNull();
+    expect(ownerWeek(g.view())).toEqual({ station: '', name: '', atStation: 0, selling: 5, free: 10, text: '5 h selling of 15' });
+    const inspection = g.view().stations.find(st => st.id === 'inspection')!;
+    expect(inspection.hoursPerTurn).toBe(40);
+    expect(g.view().labor!.find(l => l.station === 'inspection')!.nextHire).toEqual({ shift: 'second', wagePerTurn: 1_920 });
   });
 
   it('the floor says when the owner is out selling: the last hours of the owner\u2019s day', () => {

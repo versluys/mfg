@@ -122,16 +122,24 @@ export function bottleneckFact(view: ShopView): BottleneckFact | null {
 }
 
 export interface OwnerWeek {
+  /** The station the owner works, by id and short name. Empty while a hired person runs it. */
   station: string;
   name: string;
   atStation: number;
   selling: number;
+  /** Hours neither at a station nor selling: the owner off the station with hours not sold. */
+  free: number;
+  /** "10 h Inspection, 5 h selling" or, off the station, "5 h selling of 15". */
+  text: string;
 }
 
 /** Where the owner's hours go in a week. Null in a shop with no board or no owner. */
 export function ownerWeek(view: ShopView): OwnerWeek | null {
   const sell = view.selling;
-  const st = view.stations.find(x => x.id === sell?.station);
-  if (!sell || !st) return null;
-  return { station: st.id, name: stationLabel(st, true), atStation: Math.max(0, sell.maxHours - sell.hoursPerWeek), selling: sell.hoursPerWeek };
+  if (!sell || sell.maxHours <= 0) return null;
+  const st = view.stations.find(x => x.id === sell.station);
+  const rest = Math.max(0, sell.maxHours - sell.hoursPerWeek);
+  if (!st) return { station: '', name: '', atStation: 0, selling: sell.hoursPerWeek, free: rest, text: `${sell.hoursPerWeek} h selling of ${sell.maxHours}` };
+  const name = stationLabel(st, true);
+  return { station: st.id, name, atStation: rest, selling: sell.hoursPerWeek, free: 0, text: `${rest} h ${name}, ${sell.hoursPerWeek} h selling` };
 }

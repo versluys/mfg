@@ -117,6 +117,9 @@ export function people(s: SimState): Person[] {
       out.push(person);
     });
   }
+  // The owner, while a hired person runs the owner's station: on no shift, paid nothing.
+  const off = s.office.ownerOff;
+  if (off) out.push({ n: Number(off.entry.id.slice(1)), id: off.entry.id, name: off.entry.name, role: off.entry.role, station: off.station, shift: 'day', yearsExperience: off.entry.yearsExperience, wagePerTurn: 0, sinceTurn: off.entry.sinceTurn, owner: true, off: true });
   return out.sort((a, b) => a.n - b.n).map(({ n: _n, ...person }) => person);
 }
 
@@ -128,6 +131,7 @@ export function people(s: SimState): Person[] {
  * person leaves a station its overtime switches off. The owner cannot be let go.
  */
 export function letGo(s: SimState, id: PersonId): void {
+  if (s.office.ownerOff?.entry.id === id) throw new MoveError('The owner cannot be let go.');
   for (const st of s.stations) {
     const list = peopleAt(s, st);
     const at = list.findIndex(p => p.id === id);
@@ -149,6 +153,15 @@ export function letGo(s: SimState, id: PersonId): void {
       delete s.overtime[st.id];
       text += ` Overtime at ${st.name} is off: nobody works there.`;
     }
+    // The last hired person has left the owner's station: the owner steps back on (issue #100).
+    const off = s.office.ownerOff;
+    if (list.length === 0 && off && off.station === st.id) {
+      (s.office.payroll[st.id] ??= []).push(off.entry);
+      st.hoursPerTurn = off.hours;
+      s.crew[st.id] = 1;
+      delete s.office.ownerOff;
+      text += ` The owner is back at ${st.name}, ${off.hours} h a week.`;
+    }
     s.flow.events.push(text);
     return;
   }
@@ -157,7 +170,10 @@ export function letGo(s: SimState, id: PersonId): void {
 
 /** The shift the next person hired for a station would work, or null when both shifts are full. */
 export function nextShift(s: SimState, st: Station): 'day' | 'second' | null {
-  const crew = s.crew[st.id] ?? 0;
+  // At the station the owner works part time, the first hire takes the owner's place (issue #100),
+  // so the owner does not count toward the room.
+  const ownerLeaves = st.hiredHoursPerTurn !== undefined && (s.office.payroll[st.id] ?? []).some(p => p.owner);
+  const crew = (s.crew[st.id] ?? 0) - (ownerLeaves ? 1 : 0);
   if (crew >= maxCrew(st)) return null;
   return st.peoplePerShift === undefined || crew < st.peoplePerShift ? 'day' : 'second';
 }
@@ -173,6 +189,30 @@ export function shiftWage(s: SimState, dayWage: Usd, shift: 'day' | 'second'): U
  * always hires the same people. Their first week is paid now (ledger kind 'hire'), so hiring costs
  * cash at once; from the next week on they are paid with everyone else at the week's end.
  */
+/**
+ * A hire at the station the owner works part time takes the owner's place (Eric, Dec 19; issue
+ * #100): the owner steps off, the hire takes the day shift, and the station works a hired person's
+ * hours from now on. Returns true if the owner stepped off. Nothing happens at any other station,
+ * or where the scenario gives no hired hours.
+ */
+export function stepOwnerOff(s: SimState, st: Station): boolean {
+  const list = s.office.payroll[st.id] ?? [];
+  const at = list.findIndex(p => p.owner);
+  if (at < 0 || st.hiredHoursPerTurn === undefined) return false;
+  const [entry] = list.splice(at, 1);
+  s.office.ownerOff = { station: st.id, hours: st.hoursPerTurn, entry: entry! };
+  st.hoursPerTurn = st.hiredHoursPerTurn;
+  s.crew[st.id] = list.length;
+  return true;
+}
+
+/** The owner's own hours a week: at the owner's station, or kept aside while a hired person runs it. Zero with no owner. */
+export function ownerHours(s: SimState): number {
+  if (s.office.ownerOff) return s.office.ownerOff.hours;
+  for (const st of s.stations) if ((s.office.payroll[st.id] ?? []).some(p => p.owner)) return st.hoursPerTurn;
+  return 0;
+}
+
 export function addHire(s: SimState, st: Station): { person: PayrollEntry; wage: Usd } {
   const shift = nextShift(s, st);
   if (shift === null) {
