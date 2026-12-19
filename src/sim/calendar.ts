@@ -116,11 +116,27 @@ export function crewHoursAt(station: Station, crew: number, overtime: OvertimeDa
 }
 
 /** The parts of a view the calendar reads. A sim state fits it too. */
-export type Roster = Pick<ShopView, 'stations' | 'crew'> & { overtime?: Record<StationId, OvertimeDays> };
+export type Roster = Pick<ShopView, 'stations' | 'crew'> & { overtime?: Record<StationId, OvertimeDays>; selling?: { hoursPerWeek: number; station: StationId | null } };
+
+/**
+ * Hours the owner is away selling in the game hour that starts at `tick` (design 5.7, "sold"). The
+ * owner works the day shift of their station and leaves it early: with 5 of 15 h a week sold, the
+ * owner inspects two hours a day in place of three. Zero for any other station.
+ */
+export function sellingCut(station: Station, sellingHours: number, overtime: OvertimeDays, tick: Tick): number {
+  if (sellingHours <= 0 || !isCrewed(station)) return 0;
+  const left = Math.max(0, station.hoursPerTurn - sellingHours);
+  return Math.max(0, personHours(station, overtime, tick).day - personHours({ ...station, hoursPerTurn: left }, overtime, tick).day);
+}
 
 /** Hours of work a station can do in the hour starting at `tick`, for the screens: crewed stations from their roster, others from the plain calendar. */
 export function stationHoursFor(roster: Roster, station: Station, tick: Tick): number {
   if (!isCrewed(station)) return hoursAvailable(station, tick);
+  if (roster.selling && roster.selling.station === station.id && roster.selling.hoursPerWeek > 0) {
+    // The owner's station, with the owner away selling for part of the day.
+    const overtime = roster.overtime?.[station.id] ?? 0;
+    return Math.max(0, crewHoursAt(station, roster.crew[station.id] ?? 0, overtime, tick) - sellingCut(station, roster.selling.hoursPerWeek, overtime, tick));
+  }
   if (station.crewFrom !== undefined) {
     // Worked by another station's people (issue #77): the hours it could work if they came to it.
     const host = roster.stations.find(x => x.id === station.crewFrom);

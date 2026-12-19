@@ -5,6 +5,7 @@ import type { CrewMember, CustomerProfile, HireOption } from '../data/types';
 import { isCrewed, maxCrew, personHours, shiftCrew, SHIFT_DAYS } from './calendar';
 import { familyOfLot, round } from './flow';
 import { draw } from './rng';
+import { noteShopDelivery, spoilShopDelivery } from './board';
 import { MoveError, type PayrollEntry, type SimState } from './types';
 import { yieldOf } from './yield';
 
@@ -413,6 +414,7 @@ export function reportEscapes(s: SimState): void {
       list[at] = false;
       rescore(s, job.customer);
     }
+    spoilShopDelivery(s, jobId);
     if (profileOf(s, job.customer, job.family)?.escapeCostsNextOrder) {
       s.office.skipOffers[job.customer] = (s.office.skipOffers[job.customer] ?? 0) + 1;
     }
@@ -454,6 +456,7 @@ function recordDelivery(s: SimState, job: Job, good: boolean): void {
   const jobs = (s.office.deliveryJobs[customer] ??= []);
   list.push(good);
   jobs.push(job.id);
+  noteShopDelivery(s, job, good);
   if (list.length > SCORE_WINDOW) {
     const drop = list.length - SCORE_WINDOW;
     list.splice(0, drop);
@@ -478,7 +481,7 @@ function rescore(s: SimState, customer: CustomerId): void {
 }
 
 const profileOf = (s: SimState, customer: CustomerId, family: FamilyId): CustomerProfile | undefined =>
-  s.office.rules.customerProfiles.find(p => p.customer === customer && p.family === family);
+  allProfiles(s).find(p => p.customer === customer && p.family === family);
 
 /**
  * The most a customer will pay per part right now: its starting maximum, lowered by priceSensitivity
@@ -506,9 +509,19 @@ export function refreshOffers(s: SimState): void {
     for (const o of closed) s.flow.events.push(`Offer ${o.id} from ${customerName(s, o.customer)} closed without a quote.`);
   }
   const week = Math.floor(s.tick / TICKS_PER_WEEK);
-  for (const p of s.office.rules.customerProfiles) {
+  const board = s.office.board;
+  const earned = s.office.rules.board?.settings;
+  for (const p of allProfiles(s)) {
     const every = Math.max(1, Math.floor(p.everyTurns));
-    if (week < p.firstOfferTurn || (week - p.firstOfferTurn) % every !== 0) continue;
+    if (board && earned) {
+      // Earned (design 5.7): a client with a strong record orders a week sooner, one with a poor
+      // record a week later. With the record where it started the cadence is the profile's own.
+      const key = `${p.customer}|${p.family}`;
+      if (week < (board.nextOfferWeek[key] ?? p.firstOfferTurn)) continue;
+      const score = s.customers.find(c => c.id === p.customer)?.deliveryScore ?? earned.newShopScore;
+      const shift = score >= earned.earnedSoonerAt ? -1 : score < earned.earnedSlowerBelow ? 1 : 0;
+      board.nextOfferWeek[key] = week + Math.max(1, every + shift);
+    } else if (week < p.firstOfferTurn || (week - p.firstOfferTurn) % every !== 0) continue;
     const fam = s.families.find(f => f.id === p.family);
     if (!fam) continue;
     if ((s.office.skipOffers[p.customer] ?? 0) > 0) {
@@ -522,7 +535,7 @@ export function refreshOffers(s: SimState): void {
       id: `j-${s.office.nextOffer}`,
       customer: p.customer,
       family: p.family,
-      quantity: drawQuantity(s, p, fam.partsPerPlate),
+      quantity: earnedQuantity(s, p, drawQuantity(s, p, fam.partsPerPlate), fam.partsPerPlate),
       needDay: s.day + p.needAfterDays,
       maxPricePerPart: maxPrice(s, p),
       expiresTurn: s.turn + Math.max(1, p.openTurns) - 1,
@@ -530,6 +543,27 @@ export function refreshOffers(s: SimState): void {
     s.offers.push(offer);
     s.flow.events.push(`${customerName(s, p.customer)} asks for a quote, ${offer.id}: ${offer.quantity} ${fam.name} parts needed by day ${offer.needDay}. Open through the week ${offer.expiresTurn} review.`);
   }
+}
+
+/** Every client's order pattern: the scenario's customers, then buyers who have become clients. */
+export function allProfiles(s: SimState): CustomerProfile[] {
+  const more = s.office.board?.clientProfiles ?? [];
+  return more.length > 0 ? [...s.office.rules.customerProfiles, ...more] : s.office.rules.customerProfiles;
+}
+
+/**
+ * Earned (design 5.7): a client's order grows with its record with the shop and shrinks with it.
+ * Size = 1 + earnedSize x (record - the starting record), kept inside the scenario's range, in whole
+ * build plates where the family has one. Unchanged in a shop with no board, or at the starting record.
+ */
+function earnedQuantity(s: SimState, p: CustomerProfile, quantity: number, partsPerPlate: number | undefined): number {
+  const set = s.office.rules.board?.settings;
+  if (!s.office.board || !set) return quantity;
+  const score = s.customers.find(c => c.id === p.customer)?.deliveryScore ?? set.newShopScore;
+  const size = Math.min(set.earnedSizeRange[1], Math.max(set.earnedSizeRange[0], 1 + set.earnedSize * (score - set.newShopScore)));
+  if (Math.abs(size - 1) < 1e-9) return quantity;
+  if (partsPerPlate !== undefined && partsPerPlate >= 1) return Math.max(1, Math.round((quantity * size) / partsPerPlate)) * partsPerPlate;
+  return Math.max(1, Math.round(quantity * size));
 }
 
 /** One seeded draw per offer: whole build plates inside the profile's range when the family has a plate, else any whole number in it. */

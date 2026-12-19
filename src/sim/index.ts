@@ -9,10 +9,11 @@ export { hoursAvailable, inLoadWindow, runsAroundTheClock, SHIFT_START_HOUR, SHI
 export { canLoadAt, crewHoursAt, isCrewed, maxCrew, personHours, shiftCrew, staffedAt, stationHoursFor, MAX_SHIFTS, SECOND_SHIFT_START_HOUR, type Roster } from './calendar';
 export { hashState, stableStringify } from './hash';
 export { deliveryScore, SCORE_WINDOW } from './cash';
+export { evaluateBid, shopScore } from './board';
 export { defectRate, hiddenIn, missingParts } from './yield';
 export { partsWorked } from './flow';
 export { rulesFor, noRules, NET_DAYS } from './scenario';
-export { MoveError, type SimState, type FlowState, type ActiveWork, type DoneLot, type OfficeState, type PayrollEntry, type ScenarioRules } from './types';
+export { MoveError, type SimState, type FlowState, type ActiveWork, type BoardState, type DoneLot, type OfficeState, type RivalState, type PayrollEntry, type ScenarioRules } from './types';
 export {
   TICKS_PER_WEEK,
   MOVES_ANY_TIME,

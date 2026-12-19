@@ -6,6 +6,7 @@
 import { people, stationLabor } from './cash';
 import { computeLoads, findBottleneck } from './flow';
 import type { ShopView } from '../shared/game';
+import { boardView, knownCustomers } from './board';
 import type { SimState } from './types';
 import { yieldView } from './yield';
 
@@ -27,13 +28,14 @@ export function buildView(s: SimState): ShopView {
     loads: computeLoads(s),
     bottleneck: findBottleneck(s),
     inspectionSampling: s.inspectionSampling,
-    customers: s.customers,
+    customers: knownCustomers(s),
     ledger: s.ledger,
     receivables: s.receivables,
     overtime: s.overtime,
     labor: stationLabor(s),
     people: people(s),
     yield: yieldView(s),
+    ...(boardView(s) ?? {}),
     lastTurnEvents: s.flow.events,
   };
   return structuredClone(view);

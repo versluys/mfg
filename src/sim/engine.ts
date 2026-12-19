@@ -11,6 +11,7 @@ import {
   type Tick,
 } from '../shared/game';
 import { accrueOvertime, addHire, addPerson, collectReceipts, letGo, money, payOvertime, payWages, quote, refreshOffers, reportEscapes, setOvertime, shipFinishedJobs, shipShort } from './cash';
+import { bid, boardDay, boardWeek, markSeen, newBoard, postRequests, setSelling } from './board';
 import { shiftCrew } from './calendar';
 import { computeLoads, crewBorrowers, crewFactor, findBottleneck, forwardHours, queuedLots, routeLot, stationHoursAt, workShared, workStation, round } from './flow';
 import { rulesFor } from './scenario';
@@ -65,7 +66,9 @@ export function createGame(start: StartingShop, seed: number, rules: ScenarioRul
     jobs: clone(start.jobs).map(j => ({ ...j, needDay: j.needDay ?? j.promiseDay })),
     lots: [],
     inspectionSampling: Object.fromEntries(stations.filter(s => s.kind === 'inspection').map(s => [s.id, 1])),
-    customers: clone(start.customers),
+    // Buyers the shop does not know yet are in the state from the start; the view leaves them out
+    // until the shop's reach covers them (issue #90).
+    customers: [...clone(start.customers), ...clone(rules.board?.buyers ?? [])],
     overtime: {},
     ledger: [],
     receivables: [],
@@ -99,7 +102,7 @@ export function createGame(start: StartingShop, seed: number, rules: ScenarioRul
       deliveryJobs: {},
       skipOffers: {},
       yieldBy: {},
-      startScore: Object.fromEntries(start.customers.map(c => [c.id, c.deliveryScore])),
+      startScore: Object.fromEntries([...start.customers, ...(rules.board?.buyers ?? [])].map(c => [c.id, c.deliveryScore])),
       nextOffer: 0,
     },
   };
@@ -109,6 +112,12 @@ export function createGame(start: StartingShop, seed: number, rules: ScenarioRul
   for (const st of stations) {
     const named = rules.crew?.[st.id] ?? [];
     for (let i = 0; i < (crew[st.id] ?? 0); i++) addPerson(s, st, rules.wages[st.id] ?? 0, named[i], 0);
+  }
+  const board = newBoard(s);
+  if (board) {
+    s.office.board = board;
+    postRequests(s, board);
+    markSeen(s, board);
   }
   refreshOffers(s);
   return s;
@@ -183,6 +192,12 @@ export function applyMove(state: SimState, move: ShopMove): SimState {
       break;
     case 'ship-short':
       shipShort(s, move.job);
+      break;
+    case 'bid':
+      bid(s, move.request, move.pricePerPart, move.promiseDay);
+      break;
+    case 'set-selling':
+      setSelling(s, move.hours);
       break;
     case 'quote':
       quote(s, move.offer, move.pricePerPart, move.promiseDay);
@@ -313,6 +328,7 @@ function tickOnce(s: SimState): void {
   if (s.tick % 24 === 0) {
     // Reported escapes come off an invoice before it is collected.
     reportEscapes(s);
+    boardDay(s);
     collectReceipts(s);
   }
   if (s.tick % TICKS_PER_WEEK === 0) endWeek(s);
@@ -361,6 +377,7 @@ function endWeek(s: SimState): void {
   s.turn = weekOf(s.tick);
   s.phase = 'week-review';
   refreshOffers(s);
+  boardWeek(s);
 }
 
 /**

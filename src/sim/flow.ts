@@ -11,7 +11,8 @@ import {
   type StationLoad,
   type Tick,
 } from '../shared/game';
-import { canLoadAt, crewHoursAt, hoursAvailable, isCrewed, shiftCrew, SHIFT_DAYS } from './calendar';
+import { sellingOf } from './board';
+import { canLoadAt, crewHoursAt, hoursAvailable, isCrewed, sellingCut, shiftCrew, SHIFT_DAYS } from './calendar';
 import type { ActiveWork, DoneLot, SimState } from './types';
 import { splitHidden, stepsAhead } from './yield';
 
@@ -78,7 +79,12 @@ export function stationHoursAt(s: SimState, st: Station, tick: Tick): number {
     const hours = crewHoursAt(host, s.crew[host.id] ?? 0, s.overtime[host.id] ?? 0, tick);
     return Math.min(st.peoplePerShift ?? Infinity, hours);
   }
-  if (isCrewed(st)) return crewHoursAt(st, s.crew[st.id] ?? 0, s.overtime[st.id] ?? 0, tick);
+  if (isCrewed(st)) {
+    const hours = crewHoursAt(st, s.crew[st.id] ?? 0, s.overtime[st.id] ?? 0, tick);
+    // The owner's hours spent selling are not worked at the owner's station (issue #90).
+    const sell = sellingOf(s);
+    return sell.station?.id === st.id ? Math.max(0, hours - sellingCut(st, sell.hours, s.overtime[st.id] ?? 0, tick)) : hours;
+  }
   return crewFactor(s, st) * hoursAvailable(st, tick);
 }
 
@@ -91,7 +97,9 @@ export function weeklyCapacity(s: SimState, st: Station): number {
   // Each weekend day of overtime adds one more day of everyone's hours.
   // A station worked by another's people follows that station's overtime.
   const overtime = isCrewed(st) ? (s.overtime[crewHost(s, st).id] ?? 0) / SHIFT_DAYS : 0;
-  return crewFactor(s, st) * st.hoursPerTurn * (1 + overtime);
+  const sell = sellingOf(s);
+  const sold = sell.station?.id === st.id ? Math.min(st.hoursPerTurn, sell.hours) : 0;
+  return Math.max(0, crewFactor(s, st) * st.hoursPerTurn - sold) * (1 + overtime);
 }
 
 // ---------- A station worked by another station's people (Eric, Dec 18; issue #77) ----------
