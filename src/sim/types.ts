@@ -5,7 +5,7 @@
 // back, hours worked this week, who is on the payroll, each customer's last deliveries). It is listed
 // in docs/sim-spec.md as a possible contract request.
 import type { CustomerProfile, HireOption, HirePool, StartingCrew } from '../data/types';
-import type { CustomerId, FamilyId, LotId, OvertimeDays, PersonId, ShopState, StationId, Tick, Turn, Usd } from '../shared/game';
+import type { CustomerId, Day, FamilyId, FamilyYield, JobId, Lot, LotId, OvertimeDays, PersonId, ShopState, StationId, Tick, Turn, Usd } from '../shared/game';
 
 /** A unit of work a station has started and not finished: one lot, or one furnace load. */
 export interface ActiveWork {
@@ -15,6 +15,20 @@ export interface ActiveWork {
   hoursLeft: number;
   /** Parts in the work. */
   parts: number;
+  /** True when this work began with a changeover. The first lot after one makes more defects (issue #5). */
+  changeover?: boolean;
+  /** Inspection only: parts of the lot the inspector looks at, from the sampling share when work began. */
+  inspected?: number;
+}
+
+/** A lot that has just finished a step, with what the yield rules need to know about how it was run. */
+export interface DoneLot {
+  lot: Lot;
+  /** The station that ran the step; null for an outside process. */
+  station: StationId | null;
+  changeover: boolean;
+  /** Parts an inspection looked at; undefined at any other step. */
+  inspected?: number;
 }
 
 export interface FlowState {
@@ -34,6 +48,13 @@ export interface FlowState {
   events: string[];
   /** Counter for new lot ids. */
   nextLot: number;
+  /** Defective parts in each lot that nobody has found, counted by the route step that made them.
+   *  The contract's hiddenDefects holds each lot's total. A part carries at most one defect. */
+  hidden: Record<LotId, Record<number, number>>;
+  /** For a rework lot: the inspection step it goes straight back to once the reworked step is redone. */
+  reworkReturn: Record<LotId, number>;
+  /** The day each shipped job's customer reports the defective parts it received. */
+  escapeDue: Record<JobId, Day>;
 }
 
 /**
@@ -52,6 +73,13 @@ export interface ScenarioRules {
   secondShiftPremium: number;
   /** What an overtime hour pays, as a multiple of the person's own hourly rate. */
   overtimeRate: number;
+  /** How much a step's defect rate rises with how full its station was last week (issue #5): the
+   *  rate is the base rate times (1 + defectLoadRise x utilization). Left out, load does not move it. */
+  defectLoadRise?: number;
+  /** How many times the usual defect rate the first lot after a changeover has. Left out, 1. */
+  changeoverDefectFactor?: number;
+  /** Days after delivery when a customer reports defective parts. Left out, 10. */
+  escapeReportDays?: number;
   /** The starting crew by name, by station (issue #65). Left out, people get plain names. */
   crew?: StartingCrew;
   /** The people who can be hired, by the hire option's station, in hiring order. Left out, or used
@@ -90,8 +118,15 @@ export interface OfficeState {
   poolUsed: Record<StationId, number>;
   /** Overtime pay earned at each station so far this week, paid at the week boundary. */
   overtimeDue: Record<StationId, Usd>;
-  /** Each customer's most recent deliveries, oldest first, true when shipped on or before the promise day. */
+  /** Each customer's most recent deliveries, oldest first: true when the job shipped on or before the
+   *  promise day, complete, and no part of it has been reported defective since. */
   deliveries: Record<CustomerId, boolean[]>;
+  /** The job behind each entry of `deliveries`, in step with it, so a reported escape finds its delivery. */
+  deliveryJobs: Record<CustomerId, JobId[]>;
+  /** Offers each customer will not post, after reported escapes (the profile's escapeCostsNextOrder). */
+  skipOffers: Record<CustomerId, number>;
+  /** The shop's own yield record by part family: only what inspection found and customers reported. */
+  yieldBy: Record<FamilyId, FamilyYield>;
   /** Each customer's delivery record at the start of the game. */
   startScore: Record<CustomerId, number>;
   /** Counter for new offer ids. */

@@ -24,6 +24,9 @@ export function rulesFor(start: StartingShop): ScenarioRules {
       paymentTermsDays: optionASettings.paymentTermsDays,
       secondShiftPremium: optionASettings.secondShiftPremium,
       overtimeRate: optionASettings.overtimeRate,
+      defectLoadRise: optionASettings.defectLoadRise,
+      changeoverDefectFactor: optionASettings.changeoverDefectFactor,
+      escapeReportDays: optionASettings.escapeReportDays,
       crew: optionACrew,
       hirePool: optionAHirePool,
     };

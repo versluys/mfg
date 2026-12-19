@@ -16,7 +16,7 @@ Every number on this page that is not a calendar fact (hours in a day, days in a
 
 | Move | Accepted |
 | --- | --- |
-| `release`, `set-sampling`, `reorder-queue` | any time, running or paused |
+| `release`, `set-sampling`, `reorder-queue`, `remake`, `ship-short` | any time, running or paused |
 | `quote`, `buy-station`, `hire-operator`, `end-turn` | only in week review |
 
 A move in the wrong phase throws `MoveError` with the reason in plain words. Every applied move is logged in `moveLog` with the tick it was applied at.
@@ -111,6 +111,60 @@ Eric asked for a crew page that shows who works where, with names and years of e
 - When a lot needs a process, it goes to an in-house station that runs it if there is one, else to the outside process.
 - Among several in-house stations for the same process (after buying a second bench), the lot goes to the one with the least work waiting relative to its weekly capacity. A station with no crew is chosen only if every candidate has none, so an unstaffed machine never swallows work.
 - A lot past its last route step is finished: it leaves every queue (`station: null`, `step` equal to the route length) and waits for the rest of its job. The job ships whole (section 8).
+
+## 4a. Yield: defects, inspection, rework, scrap and escapes (design 4; truths 1, 3, 5; issue #5)
+
+Eric, Dec 18: "scrap isn't a factor yet and needs to be." The rules are in `src/sim/yield.ts`; shipping and escapes are in `cash.ts`.
+
+**Making defects.** When a lot finishes a step, each good part in it becomes defective with the step's rate:
+
+```
+rate = baseDefectRate x (1 + defectLoadRise x utilization) x (changeoverDefectFactor, after a changeover)
+```
+
+- `utilization` is the share of its available hours the station worked in the last full week, 0 to 1: the number the load board shows. In week 1 it is 0. An outside process has none.
+- "After a changeover" means the work began with one (section 4): the first lot of a family, or of a material at the printer.
+- The rate is capped at 0.95. A step with a base rate of 1 (test shops only) stays at 1.
+- A part carries at most one defect. A later step draws only for the parts still good.
+- One draw per good part. **No draw is made where the rate is zero**, so a shop whose steps make no defects plays exactly as before.
+- Years of experience and overtime do not move the rate (design questions 5 and 7).
+
+**Hidden.** A defect is known to nobody until an inspection finds it. `hiddenDefects` holds each lot's count and never reaches the view. The sim also keeps the count by the step that made it (`flow.hidden`), because that step says whether the defect is scrap or rework.
+
+**Inspection.** A step with a `catchRate`, run at an inspection station.
+
+- The inspector looks at `round(quantity x sampling share)` parts and spends hours only on those. At a share of zero the lot passes with no hours and no setup, though it still waits for an hour when the inspector is in.
+- Each hidden defect is among the parts looked at with chance `inspected / quantity`, and is then found with the catch rate: one draw per hidden defect.
+- A found defect leaves the lot. **Scrap** is gone: `Job.scrappedParts` goes up. **Rework** becomes its own lot (`rework: true`, `knownDefects` its size) at the step named by `reworkToStep`.
+- What is not found stays hidden and ships.
+
+**Rework.** A rework lot runs the reworked step again, which uses that station's hours again and can make a new defect. Then it goes **straight back to the inspection that found it**, without repeating the steps in between: a hand-finished part is not machined twice. Once through that inspection it is ordinary parts again. Forward load counts only the steps a rework lot will run. This is a Sim reading; the contract says only where rework returns to.
+
+**A lot with no parts left** is taken off the floor.
+
+**Splitting** a lot at a batch station shares its hidden defects in proportion to the parts each side takes, rounded down for the part split off.
+
+**A job is through** when every lot it has left is past the last step.
+
+- With every part ordered: it ships, as before.
+- With fewer: its status becomes `short` and it waits. **Nothing ships short by itself** (Eric, Dec 18: "I need to have the choice to do either option").
+
+**`ship-short`** ships the good parts. The invoice is for those; `shippedQuantity` records them. The delivery counts against the record even when on time. A job with no good parts can be closed this way: nothing ships and nothing is invoiced. Refused unless the job is `short`.
+
+**`remake`** releases one make-up lot (`makeup: true`) for the parts the job is missing: the quantity ordered less every part still in its lots. Material is bought again. Allowed on a job that is on the floor or short at the dock, as soon as scrap is known; refused when nothing is missing. The make-up lot runs the whole route, so one printed part still costs a furnace cycle, and it can scrap too. Parts out for rework are not missing.
+
+**A delivery is good** on the record only if it shipped on or before the promise day, complete, and no part of it has been reported defective since.
+
+**Escapes.** A shipped job's hidden defects go to `hiddenEscapes`. `escapeReportDays` after delivery the customer reports them, at the first hour of that day and before any receipt is collected:
+
+- `Job.escapesReported` and the family's yield record go up.
+- Each part is credited at the job's price: off the invoice if it is unpaid, else refunded from cash (ledger kind `credit`).
+- The delivery turns bad on the record, and prices on that customer's open offers move with it (section 8a).
+- If the customer's profile has `escapeCostsNextOrder`, its next order is not placed. No draw is made for it.
+
+**The shop's own yield record.** `ShopView.yield` has one entry per family released: parts started (make-up parts included), scrapped, reworked, shipped, and escapes reported. It counts only what inspection found and customers reported, so it flatters a shop that inspects little until the reports come in.
+
+**Every part is accounted for:** parts ordered plus parts remade equal parts shipped plus parts scrapped plus parts still on the floor.
 
 ## 5. Furnace batching (design 4; Designer's Option A, issue #13)
 
@@ -238,6 +292,3 @@ All other types come from the contract in `src/shared/game.ts`: `SimState` is th
 
 ## 12. Extension points
 
-- Yield and inspection (issue #5): defects are drawn when a lot finishes a step (`workStation` in `flow.ts`), using `catchRate` and sampling. `splitLot` currently leaves known and hidden defects on the original lot; #5 defines the split.
-- Escapes (issue #5): `shipFinishedJobs` in `cash.ts` already moves a job's undetected defects to `hiddenEscapes` when it ships. #5 decides when the customer reports them, how they count against the delivery record, and what `escapeCostsNextOrder` does.
-- Short shipments (issue #5): the invoice is for the parts in the job's lots when it ships. Once scrap removes parts, #5 decides whether a short job ships, waits for a make-up lot, or counts as late.

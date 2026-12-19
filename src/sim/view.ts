@@ -7,6 +7,7 @@ import { people, stationLabor } from './cash';
 import { computeLoads, findBottleneck } from './flow';
 import type { ShopView } from '../shared/game';
 import type { SimState } from './types';
+import { yieldView } from './yield';
 
 export function buildView(s: SimState): ShopView {
   const view: ShopView = {
@@ -32,6 +33,7 @@ export function buildView(s: SimState): ShopView {
     overtime: s.overtime,
     labor: stationLabor(s),
     people: people(s),
+    yield: yieldView(s),
     lastTurnEvents: s.flow.events,
   };
   return structuredClone(view);

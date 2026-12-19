@@ -12,7 +12,8 @@ import {
   type Tick,
 } from '../shared/game';
 import { canLoadAt, crewHoursAt, hoursAvailable, isCrewed, shiftCrew, SHIFT_DAYS } from './calendar';
-import type { ActiveWork, SimState } from './types';
+import type { ActiveWork, DoneLot, SimState } from './types';
+import { splitHidden, stepsAhead } from './yield';
 
 const EPS = 1e-9;
 
@@ -26,6 +27,16 @@ export function familyOfLot(s: SimState, lot: Lot): PartFamily {
 
 function stepOf(s: SimState, lot: Lot): RouteStep | undefined {
   return familyOfLot(s, lot).route[lot.step];
+}
+
+/**
+ * Parts of a lot a station works on. An inspection station looks at the share of parts the player has
+ * set, in whole parts (design 4: inspecting less ships faster and lets more through). Every other
+ * station works every part.
+ */
+export function partsWorked(s: SimState, st: Station, lot: Lot): number {
+  if (st.kind !== 'inspection') return lot.quantity;
+  return Math.round(lot.quantity * (s.inspectionSampling[st.id] ?? 1));
 }
 
 /** A batch station runs fixed cycles (cycleHours) that do not depend on how full the load is. */
@@ -131,9 +142,11 @@ export function queueHours(s: SimState, st: Station): number {
   } else {
     for (const l of queue) {
       const f = familyOfLot(s, l).id;
+      const parts = partsWorked(s, st, l);
+      if (parts <= 0) continue;
       if (isChangeover(s, st, fam, f)) hours += st.setupHours;
       fam = f;
-      hours += l.quantity * (stepOf(s, l)?.hoursPerPart ?? 0);
+      hours += parts * (stepOf(s, l)?.hoursPerPart ?? 0);
     }
   }
   return hours;
@@ -154,8 +167,12 @@ function futureHours(s: SimState, process: string, proto: Station): number {
     const route = familyOfLot(s, lot).route;
     // Only work that will return: the lot is at this process now or has already been through it.
     // A lot that has not reached the process yet is not counted; see sim-spec 7 for why.
-    if (!route.slice(0, lot.step + 1).some(r => r.process === process)) continue;
-    for (let i = lot.step + 1; i < route.length; i++) {
+    // A rework lot has been through every step up to the inspection that sent it back.
+    const seen = Math.max(lot.step, s.flow.reworkReturn[lot.id] ?? 0);
+    if (!route.slice(0, seen + 1).some(r => r.process === process)) continue;
+    // A rework lot skips from the reworked step to its inspection (yield.ts), so only the steps it
+    // will really run are counted.
+    for (const i of stepsAhead(s, lot)) {
       const r = route[i] as RouteStep;
       if (r.process !== process) continue;
       if (isBatch(proto)) {
@@ -164,7 +181,7 @@ function futureHours(s: SimState, process: string, proto: Station): number {
         g.parts += lot.quantity;
         batchParts.set(key, g);
       } else {
-        hours += lot.quantity * r.hoursPerPart;
+        hours += partsWorked(s, proto, lot) * r.hoursPerPart;
       }
     }
   }
@@ -238,9 +255,14 @@ function newLotId(s: SimState): LotId {
 
 /** Split `quantity` parts off a lot into a new lot placed right after it in the same queue. */
 function splitLot(s: SimState, lot: Lot, quantity: number): Lot {
-  // Hidden and known defects stay with the original lot until yield lands (issue #5) and defines a split.
-  const rest: Lot = { ...lot, id: newLotId(s), quantity, knownDefects: 0, inWork: false };
+  // Hidden defects are shared in proportion to the parts each side takes (yield.ts). A rework lot's
+  // parts are all known defects, and both halves still owe the same inspection.
+  const rest: Lot = { ...lot, id: newLotId(s), quantity, knownDefects: lot.rework ? quantity : 0, inWork: false };
+  splitHidden(s, lot, rest, quantity);
   lot.quantity -= quantity;
+  if (lot.rework) lot.knownDefects = lot.quantity;
+  const back = s.flow.reworkReturn[lot.id];
+  if (back !== undefined) s.flow.reworkReturn[rest.id] = back;
   s.lots.splice(s.lots.indexOf(lot) + 1, 0, rest);
   const at = s.flow.queuedAt[lot.id];
   if (at !== undefined) s.flow.queuedAt[rest.id] = at;
@@ -322,10 +344,14 @@ function startWork(s: SimState, st: Station): ActiveWork | null {
   if (!isBatch(st)) {
     const head = queue[0] as Lot;
     const fam = familyOfLot(s, head);
-    const setup = isChangeover(s, st, last, fam.id) ? st.setupHours : 0;
-    const hours = setup + head.quantity * (stepOf(s, head)?.hoursPerPart ?? 0);
-    s.lastFamily[st.id] = fam.id;
-    return { lots: [head.id], family: fam.id, hoursLeft: hours, parts: head.quantity };
+    const parts = partsWorked(s, st, head);
+    // A lot nobody looks at (inspection sampling at zero) passes with no setup and no hours.
+    const changeover = parts > 0 && isChangeover(s, st, last, fam.id);
+    const hours = (changeover ? st.setupHours : 0) + parts * (stepOf(s, head)?.hoursPerPart ?? 0);
+    if (parts > 0) s.lastFamily[st.id] = fam.id;
+    const work: ActiveWork = { lots: [head.id], family: fam.id, hoursLeft: hours, parts: head.quantity, changeover };
+    if (st.kind === 'inspection') work.inspected = parts;
+    return work;
   }
   // A person loads the furnace, so a load starts only while someone is in: the day shift (issue #25),
   // a second shift, or weekend overtime (issue #54).
@@ -343,9 +369,9 @@ function startWork(s: SimState, st: Station): ActiveWork | null {
       load.push(l.id);
       n += l.quantity;
     }
-    const setup = isChangeover(s, st, last, g.family) ? st.setupHours : 0;
+    const changeover = isChangeover(s, st, last, g.family);
     s.lastFamily[st.id] = g.family;
-    return { lots: load, family: g.family, hoursLeft: setup + (st.cycleHours ?? 0), parts: n };
+    return { lots: load, family: g.family, hoursLeft: (changeover ? st.setupHours : 0) + (st.cycleHours ?? 0), parts: n, changeover };
   }
   return null;
 }
@@ -355,7 +381,7 @@ function startWork(s: SimState, st: Station): ActiveWork | null {
  * station has worked this hour, so a lot passes through at most one station per hour.
  * Returns the hours actually worked; the rest were idle.
  */
-export function workStation(s: SimState, st: Station, hours: number, done: Lot[]): number {
+export function workStation(s: SimState, st: Station, hours: number, done: DoneLot[]): number {
   let left = hours;
   let worked = 0;
   for (let guard = 0; left > EPS && guard < 1000; guard++) {
@@ -378,12 +404,14 @@ export function workStation(s: SimState, st: Station, hours: number, done: Lot[]
         const lot = s.lots.find(l => l.id === id);
         if (lot) {
           lot.inWork = false;
-          done.push(lot);
+          const d: DoneLot = { lot, station: st.id, changeover: a.changeover === true };
+          if (a.inspected !== undefined) d.inspected = a.inspected;
+          done.push(d);
         }
       }
       s.flow.active[st.id] = null;
       // Finished lots leave the queue view now so the station does not pick them again this hour.
-      for (const lot of done) if (lot.station === st.id) lot.station = null;
+      for (const d of done) if (d.lot.station === st.id) d.lot.station = null;
     }
   }
   return worked;

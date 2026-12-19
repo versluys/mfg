@@ -4,8 +4,9 @@ import { TICKS_PER_WEEK, type CustomerId, type Day, type FamilyId, type Job, typ
 import type { CrewMember, CustomerProfile, HireOption } from '../data/types';
 import { isCrewed, maxCrew, personHours, shiftCrew, SHIFT_DAYS } from './calendar';
 import { familyOfLot, round } from './flow';
-import { nextRandom } from './rng';
+import { draw } from './rng';
 import { MoveError, type PayrollEntry, type SimState } from './types';
+import { yieldOf } from './yield';
 
 /** Deliveries a customer's record looks back over (design 7: delivery score window, last 10 jobs). */
 export const SCORE_WINDOW = 10;
@@ -21,12 +22,6 @@ function money(x: Usd): string {
 export { money };
 const customerName = (s: SimState, id: CustomerId): string => s.customers.find(c => c.id === id)?.name ?? id;
 const familyName = (s: SimState, id: FamilyId): string => s.families.find(f => f.id === id)?.name ?? id;
-
-function draw(s: SimState): number {
-  const r = nextRandom(s.rngState);
-  s.rngState = r.state;
-  return r.value;
-}
 
 // ---------- Wages ----------
 
@@ -313,26 +308,109 @@ export function shipFinishedJobs(s: SimState): void {
   for (const job of s.jobs) {
     if (job.status !== 'released') continue;
     const lots = s.lots.filter(l => l.job === job.id);
-    if (lots.length === 0) continue;
     if (!lots.every(l => l.step >= familyOfLot(s, l).route.length)) continue;
-    const parts = lots.reduce((n, l) => n + l.quantity, 0);
-    const amount = round(parts * job.pricePerPart);
-    const dueDay = s.day + s.office.rules.paymentTermsDays;
-    job.status = 'shipped';
-    job.shippedDay = s.day;
-    s.receivables.push({ job: job.id, amount, dueDay });
-    let escapes = 0;
-    for (const l of lots) {
-      escapes += s.hiddenDefects[l.id] ?? 0;
-      delete s.hiddenDefects[l.id];
-      delete s.flow.queuedAt[l.id];
+    const good = lots.reduce((n, l) => n + l.quantity, 0);
+    if (good >= job.quantity) {
+      ship(s, job, false);
+      continue;
     }
-    if (escapes > 0) s.hiddenEscapes[job.id] = (s.hiddenEscapes[job.id] ?? 0) + escapes;
-    s.lots = s.lots.filter(l => l.job !== job.id);
-    const late = s.day - job.promiseDay;
-    const when = late > 0 ? `${late} day${late === 1 ? '' : 's'} after the promised day ${job.promiseDay}` : late < 0 ? `${-late} day${late === -1 ? '' : 's'} ahead of the promised day ${job.promiseDay}` : `on the promised day`;
-    s.flow.events.push(`Shipped ${job.id} on day ${s.day}, ${when}: ${parts} ${familyName(s, job.family)} parts to ${customerName(s, job.customer)}. Invoice ${money(amount)}, due day ${dueDay}.`);
-    recordDelivery(s, job.customer, late <= 0);
+    // Scrap has left the job short (Eric, Dec 18): it waits for the player to ship it short or remake.
+    job.status = 'short';
+    const scrapped = job.scrappedParts ?? 0;
+    s.flow.events.push(
+      `${job.id} is short: ${good} of ${job.quantity} ${familyName(s, job.family)} parts are good and at the dock` +
+        (scrapped > 0 ? `, ${scrapped} scrapped` : '') + '. It waits to be shipped short or remade.',
+    );
+  }
+}
+
+/**
+ * Ship a job with the good parts it has. The customer is invoiced for the parts that ship. A delivery
+ * is good on the record only when it is on time and complete; a short one counts against it like a
+ * late one. Defects nobody found go with the parts, and the customer reports them later.
+ */
+function ship(s: SimState, job: Job, short: boolean): void {
+  const lots = s.lots.filter(l => l.job === job.id);
+  const parts = lots.reduce((n, l) => n + l.quantity, 0);
+  const amount = round(parts * job.pricePerPart);
+  const dueDay = s.day + s.office.rules.paymentTermsDays;
+  job.status = 'shipped';
+  job.shippedDay = s.day;
+  job.shippedQuantity = parts;
+  if (amount > 0) s.receivables.push({ job: job.id, amount, dueDay });
+  let escapes = 0;
+  for (const l of lots) {
+    escapes += s.hiddenDefects[l.id] ?? 0;
+    delete s.hiddenDefects[l.id];
+    delete s.flow.hidden[l.id];
+    delete s.flow.queuedAt[l.id];
+    delete s.flow.reworkReturn[l.id];
+  }
+  if (escapes > 0) {
+    s.hiddenEscapes[job.id] = (s.hiddenEscapes[job.id] ?? 0) + escapes;
+    s.flow.escapeDue[job.id] = s.day + (s.office.rules.escapeReportDays ?? 10);
+  }
+  s.lots = s.lots.filter(l => l.job !== job.id);
+  if (s.office.yieldBy[job.family] || parts > 0) yieldOf(s, job.family).shipped += parts;
+  const late = s.day - job.promiseDay;
+  const when = late > 0 ? `${late} day${late === 1 ? '' : 's'} after the promised day ${job.promiseDay}` : late < 0 ? `${-late} day${late === -1 ? '' : 's'} ahead of the promised day ${job.promiseDay}` : `on the promised day`;
+  const what = short ? `${parts} of the ${job.quantity} ${familyName(s, job.family)} parts ordered` : `${parts} ${familyName(s, job.family)} parts`;
+  s.flow.events.push(
+    `Shipped ${job.id}${short ? ' short' : ''} on day ${s.day}, ${when}: ${what} to ${customerName(s, job.customer)}.` +
+      (amount > 0 ? ` Invoice ${money(amount)}, due day ${dueDay}.` : ' Nothing to invoice.'),
+  );
+  recordDelivery(s, job, late <= 0 && !short);
+}
+
+/** The player's choice to ship a short job as it is (Eric, Dec 18). Refused unless the job is short. */
+export function shipShort(s: SimState, jobId: string): void {
+  const job = s.jobs.find(j => j.id === jobId);
+  if (!job) throw new MoveError(`No job ${jobId}.`);
+  if (job.status !== 'short') throw new MoveError(`Job ${jobId} is ${job.status}; only a job that is short at the dock can be shipped short.`);
+  ship(s, job, true);
+}
+
+/**
+ * Customers report the defective parts they received (truth 3: some defects get past every
+ * inspection). Called once a game day. Each reported part is credited back at its price: off the
+ * invoice if it is still unpaid, else refunded (ledger kind 'credit'). The delivery counts against
+ * the record from now on. A customer whose profile says so skips its next order.
+ */
+export function reportEscapes(s: SimState): void {
+  for (const jobId of Object.keys(s.flow.escapeDue)) {
+    if ((s.flow.escapeDue[jobId] ?? Infinity) > s.day) continue;
+    delete s.flow.escapeDue[jobId];
+    const n = s.hiddenEscapes[jobId] ?? 0;
+    delete s.hiddenEscapes[jobId];
+    const job = s.jobs.find(j => j.id === jobId);
+    if (!job || n <= 0) continue;
+    job.escapesReported = (job.escapesReported ?? 0) + n;
+    yieldOf(s, job.family).escapesReported += n;
+    const credit = round(n * job.pricePerPart);
+    const open = s.receivables.find(r => r.job === jobId);
+    const name = customerName(s, job.customer);
+    let how: string;
+    if (open) {
+      const taken = Math.min(open.amount, credit);
+      open.amount = round(open.amount - taken);
+      how = `${money(taken)} comes off the invoice, now ${money(open.amount)}`;
+      if (open.amount <= 0) s.receivables = s.receivables.filter(r => r !== open);
+    } else {
+      s.cash -= credit;
+      s.ledger.push({ turn: s.turn, kind: 'credit', amount: -credit, job: jobId, note: `${n} defective part${n === 1 ? '' : 's'} returned` });
+      how = `${money(credit)} refunded`;
+    }
+    s.flow.events.push(`Day ${s.day}: ${name} reports ${n} defective part${n === 1 ? '' : 's'} in ${jobId}, shipped day ${job.shippedDay}. ${how}.`);
+    const jobs = s.office.deliveryJobs[job.customer] ?? [];
+    const at = jobs.indexOf(jobId);
+    const list = s.office.deliveries[job.customer] ?? [];
+    if (at >= 0 && list[at] === true) {
+      list[at] = false;
+      rescore(s, job.customer);
+    }
+    if (profileOf(s, job.customer, job.family)?.escapeCostsNextOrder) {
+      s.office.skipOffers[job.customer] = (s.office.skipOffers[job.customer] ?? 0) + 1;
+    }
   }
 }
 
@@ -364,14 +442,27 @@ export function deliveryScore(start: number, deliveries: boolean[]): number {
   return round((start * (SCORE_WINDOW - recent.length) + good) / SCORE_WINDOW);
 }
 
-function recordDelivery(s: SimState, customer: CustomerId, onTime: boolean): void {
+function recordDelivery(s: SimState, job: Job, good: boolean): void {
+  const customer = job.customer;
+  if (!s.customers.some(c => c.id === customer)) return;
+  const list = (s.office.deliveries[customer] ??= []);
+  const jobs = (s.office.deliveryJobs[customer] ??= []);
+  list.push(good);
+  jobs.push(job.id);
+  if (list.length > SCORE_WINDOW) {
+    const drop = list.length - SCORE_WINDOW;
+    list.splice(0, drop);
+    jobs.splice(0, drop);
+  }
+  rescore(s, customer);
+}
+
+/** Work a customer's record out again from its deliveries, and move the prices it will accept. */
+function rescore(s: SimState, customer: CustomerId): void {
   const rec = s.customers.find(c => c.id === customer);
   if (!rec) return;
-  const list = (s.office.deliveries[customer] ??= []);
-  list.push(onTime);
-  if (list.length > SCORE_WINDOW) list.splice(0, list.length - SCORE_WINDOW);
   const before = rec.deliveryScore;
-  rec.deliveryScore = deliveryScore(s.office.startScore[customer] ?? before, list);
+  rec.deliveryScore = deliveryScore(s.office.startScore[customer] ?? before, s.office.deliveries[customer] ?? []);
   s.flow.events.push(`${rec.name}: delivery record ${before.toFixed(2)} to ${rec.deliveryScore.toFixed(2)}.`);
   // The price this customer will accept moves with its record, on offers already open too.
   for (const o of s.offers) {
@@ -415,6 +506,12 @@ export function refreshOffers(s: SimState): void {
     if (week < p.firstOfferTurn || (week - p.firstOfferTurn) % every !== 0) continue;
     const fam = s.families.find(f => f.id === p.family);
     if (!fam) continue;
+    if ((s.office.skipOffers[p.customer] ?? 0) > 0) {
+      // No draw is made for an order that is not placed.
+      s.office.skipOffers[p.customer] = (s.office.skipOffers[p.customer] ?? 0) - 1;
+      s.flow.events.push(`${customerName(s, p.customer)} places no order this time, after the defective parts it reported.`);
+      continue;
+    }
     s.office.nextOffer += 1;
     const offer: JobOffer = {
       id: `j-${s.office.nextOffer}`,
