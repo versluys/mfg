@@ -275,7 +275,7 @@ The first slice of the board (Eric, Dec 18). A scenario with no board data has n
 
 **Who is who.** A *client* sends its offers to the shop directly (section 8a). A *buyer* does not know the shop: it posts a *request* on the board and several shops bid. Buyers are in `ShopState.customers` from the start with `buyer: true`; the view lists a buyer only once the shop has seen one of its requests.
 
-**Requests.** Each buyer posts on its own cadence (`firstRequestTurn`, `everyTurns`), with one seeded draw for quantity (whole plates where the family has one). A request states the part, quantity, need day, what a late day costs the buyer, and the review at which bids close (`closingTurn = turn posted + openTurns`). Ids are `r-1`, `r-2`, ... in posting order.
+**Requests.** Each buyer posts on its own cadence (`firstRequestTurn`, `everyTurns`), with one seeded draw for quantity (whole plates where the family has one). A request states the part, quantity, need day, what a late day costs the buyer, and when the award is made (`closingTurn = turn posted + openTurns`; the award is made as that turn's review opens, at the end of week `closingTurn - 1`, so the last review to bid at is the one before). Ids are `r-1`, `r-2`, ... in posting order.
 
 **Reach (sold).** Reach is a number from 0 to 1. The shop sees a request when its reach is at or above the buyer's `knowsAt`. `set-selling { hours }` (week review only, a whole number from 0 to the owner's station's weekly hours) sets the owner's selling hours. At each week review:
 

@@ -147,7 +147,7 @@ export function markSeen(s: SimState, b: BoardState): void {
     if (!p || b.reach + 1e-9 < p.knowsAt) continue;
     r.seen = true;
     if (!b.known.includes(r.customer)) b.known.push(r.customer);
-    s.flow.events.push(`On the board, ${r.id}: ${nameOf(s, r.customer)} asks for ${r.quantity} ${familyName(s, r.family)} parts by day ${r.needDay}. A late day costs it ${money(r.dailyCostOfDelay)}. Bids close at the week ${r.closingTurn} review.`);
+    s.flow.events.push(`On the board, ${r.id}: ${nameOf(s, r.customer)} asks for ${r.quantity} ${familyName(s, r.family)} parts by day ${r.needDay}. A late day costs it ${money(r.dailyCostOfDelay)}. The award is made at the end of week ${r.closingTurn - 1}.`);
   }
 }
 
@@ -362,7 +362,7 @@ export function bid(s: SimState, requestId: string, pricePerPart: Usd, promiseDa
   if (!Number.isInteger(promiseDay) || promiseDay < s.day) throw new MoveError(`The promise day must be a whole day, day ${s.day} or later.`);
   const had = b.bids[requestId] !== undefined;
   b.bids[requestId] = { request: requestId, pricePerPart, promiseDay, turn: s.turn };
-  s.flow.events.push(`${had ? 'Changed the bid' : 'Bid'} on ${requestId}: ${req.quantity} ${familyName(s, req.family)} parts for ${nameOf(s, req.customer)} at ${money(pricePerPart)} each, promised day ${promiseDay}. Bids close at the week ${req.closingTurn} review.`);
+  s.flow.events.push(`${had ? 'Changed the bid' : 'Bid'} on ${requestId}: ${req.quantity} ${familyName(s, req.family)} parts for ${nameOf(s, req.customer)} at ${money(pricePerPart)} each, promised day ${promiseDay}. The award is made at the end of week ${req.closingTurn - 1}.`);
 }
 
 // ---------- The player's view ----------

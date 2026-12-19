@@ -17,7 +17,7 @@ const refused = (s: SimState, move: ShopMove, why: RegExp): void => {
   expect(hashState(s)).toBe(before);
 };
 const start = (rules = boardRules()): SimState => createGame(boardShop(), 1, rules);
-/** The first request, r-1, is awarded at the week 3 review, on day 14. */
+/** The first request, r-1, is awarded at the end of week 2, on day 14. */
 const toAward = (s: SimState): SimState => week(s, 2);
 
 describe('the award rule (design 5.2)', () => {
@@ -66,7 +66,7 @@ describe('requests', () => {
     const v = buildView(s);
     expect(v.board).toEqual([{ id: 'r-1', customer: 'B1', family: 'widget', quantity: 20, needDay: 28, closingTurn: 3, dailyCostOfDelay: 50 }]);
     expect(v.customers).toEqual([{ id: 'B1', name: 'Buyer B1', business: 'Buys widgets', deliveryScore: 0.8, buyer: true }]);
-    expect(said(s, /^On the board/)).toEqual(['On the board, r-1: Buyer B1 asks for 20 Widget parts by day 28. A late day costs it $50. Bids close at the week 3 review.']);
+    expect(said(s, /^On the board/)).toEqual(['On the board, r-1: Buyer B1 asks for 20 Widget parts by day 28. A late day costs it $50. The award is made at the end of week 2.']);
     expect(v.selling).toEqual({ hoursPerWeek: 0, station: 'bench', maxHours: 40, reach: 0.5 });
     expect(v.deliveryScore).toBe(0.8);
     expect(v.rivals).toEqual([{ id: 'R1', name: 'Other shop', processes: ['bench'], deliveryScore: 0.8 }]);
@@ -96,7 +96,7 @@ describe('bidding', () => {
   it('a bid is kept sealed until bids close, and a second bid replaces the first', () => {
     let s = bid(start(), 'r-1', 130, 28);
     expect(buildView(s).bids).toEqual([{ request: 'r-1', pricePerPart: 130, promiseDay: 28, turn: 1 }]);
-    expect(s.flow.events.at(-1)).toBe('Bid on r-1: 20 Widget parts for Buyer B1 at $130 each, promised day 28. Bids close at the week 3 review.');
+    expect(s.flow.events.at(-1)).toBe('Bid on r-1: 20 Widget parts for Buyer B1 at $130 each, promised day 28. The award is made at the end of week 2.');
     s = bid(week(s), 'r-1', 120, 27);
     expect(buildView(s).bids).toEqual([{ request: 'r-1', pricePerPart: 120, promiseDay: 27, turn: 2 }]);
     expect(s.flow.events.at(-1)).toMatch(/^Changed the bid on r-1/);
@@ -301,7 +301,7 @@ describe('sold: the owner\u2019s hours (design 5.7)', () => {
   });
 
   it('a request the shop could not see while it was open is never shown and awarded in one review', () => {
-    // B2's first request closes at the week 3 review. Reach crosses B2's line at that same review.
+    // B2's first request is awarded at the end of week 2. Reach crosses B2's line at that same review.
     let s = week(start(boardRules({ buyers: [buyerOf(), buyerOf({ customer: 'B2', knowsAt: 0.54 })] })));
     s = week(applyMove(s, { type: 'set-selling', hours: 10 }));
     expect(buildView(s).selling!.reach).toBe(0.55);
