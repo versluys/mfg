@@ -9,6 +9,7 @@
 import type { LedgerKind, ShopMove, Station, ShopView } from '../shared/game';
 import { boardTab, type BoardTabState, type PriceBid } from './board';
 import { buildupTable } from './buildup';
+import { markText } from './watch-model';
 import { cashTimeline } from './cash-timeline';
 import { crewTab, type CrewTabState } from './crew';
 import { annotate, h, num, pct, stacked, term, usd } from './dom';
@@ -65,7 +66,7 @@ function shortNotice(view: ShopView, submit: Submit, preview: Preview): HTMLElem
     }));
 }
 
-export function review(view: ShopView, rs: ReviewState, submit: Submit, preview: Preview, onContinue: () => void, rerender: () => void, onHide: () => void, priceBid: PriceBid = () => null): HTMLElement {
+export function review(view: ShopView, rs: ReviewState, submit: Submit, preview: Preview, onContinue: () => void, rerender: () => void, onHide: () => void, priceBid: PriceBid = () => null, watch: HTMLElement | null = null): HTMLElement {
   noteAnswers(view, rs.answers);
   // A shop with no board has no Board tab.
   const tabs = REVIEW_TABS.filter(([id]) => id !== 'board' || view.board !== undefined);
@@ -91,6 +92,7 @@ export function review(view: ShopView, rs: ReviewState, submit: Submit, preview:
       h('div', { class: 'reviewacts' },
         h('button', { type: 'button', class: 'close hidefloor', title: 'Hide the review and look at the floor. The clock stays stopped.', 'aria-label': 'Hide the review and show the floor', onclick: onHide }, 'Floor'),
         h('button', { type: 'button', class: 'primary', id: 'continue', title: 'Resume the clock (Enter)', onclick: onContinue }, 'Continue', h('kbd', {}, 'Enter')))),
+    watch,
     h('div', { class: 'reviewbody' }, body));
 }
 
@@ -136,8 +138,12 @@ function summary(view: ShopView, rs: ReviewState): HTMLElement {
   for (const e of view.ledger.filter(x => x.turn === last)) byKind.set(e.kind, (byKind.get(e.kind) ?? 0) + e.amount);
   const net = [...byKind.values()].reduce((a, b) => a + b, 0);
   const hasForward = view.loads.some(l => l.forwardHours !== undefined);
+  // Deliveries of the week that count against the record come first, each with why (issue #97).
+  const hits = view.tick === 0 ? [] : (view.deliveries ?? []).filter(m => !m.good && m.day >= view.day - 7);
   return h('div', { class: 'cols' },
     h('section', { class: 'col' },
+      hits.length ? h('h2', {}, 'Against the record this week') : null,
+      hits.length ? h('ul', { class: 'wlist hits' }, hits.map(m => h('li', { class: 'bad' }, h('i', { class: 'mk bad' }, '\u00d7'), ' ', markText(view, m)))) : null,
       answered ? h('h2', {}, `Quotes sent at the week ${last} review`) : null,
       answered,
       h('h2', {}, view.tick === 0 ? 'Opening position' : 'What happened'),

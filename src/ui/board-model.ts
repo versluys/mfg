@@ -2,7 +2,9 @@
 // evaluated price is the sim's own (the award notices in the view, and GameSource.priceBid for a bid
 // not yet sent). This file only names things, picks what is on screen and sizes the bars.
 import type { BoardAward, BoardBid, BoardRfq, EvaluatedBid, ShopView } from '../shared/game';
+import { laneModel, stationLabel } from './load';
 import { partsNoun, shortName } from './palette';
+import type { QuoteEstimate } from './quote-math';
 
 const customerName = (view: ShopView, id: string): string => view.customers.find(c => c.id === id)?.name ?? id;
 
@@ -90,6 +92,38 @@ export function sellingFacts(view: ShopView): SellingFacts | null {
   if (!sell) return null;
   const st = view.stations.find(x => x.id === sell.station);
   return { hours: sell.hoursPerWeek, max: sell.maxHours, station: st ? shortName(st.name) : '', left: Math.max(0, sell.maxHours - sell.hoursPerWeek), reach: sell.reach };
+}
+
+export interface AddedLoad {
+  /** The station on the job's route that would stand deepest in work with this job added. */
+  station: string;
+  name: string;
+  /** Hours the job is expected to add there (the cost buildup's hours, rework included). */
+  hours: number;
+  /** Weeks of work there now and with the job added. Null when the station has work and no hours. */
+  before: number | null;
+  after: number | null;
+}
+
+/**
+ * What winning a job would add at the station it loads hardest, from the cost buildup's own hours
+ * and the station's backlog in the view. Display arithmetic, as the buildup is. Null if the job's
+ * route touches no station with hours.
+ */
+export function addedLoad(view: ShopView, est: QuoteEstimate): AddedLoad | null {
+  const byStation = new Map<string, number>();
+  for (const s of est.steps) if (s.station) byStation.set(s.station.id, (byStation.get(s.station.id) ?? 0) + s.hours + s.reworkHours);
+  let best: AddedLoad | null = null;
+  for (const [id, hours] of byStation) {
+    const st = view.stations.find(x => x.id === id);
+    if (!st || hours <= 0) continue;
+    const m = laneModel(view, st);
+    const after = m.cap > 0 ? (m.queue + m.back + hours) / m.cap : null;
+    const row: AddedLoad = { station: id, name: stationLabel(st, true), hours, before: m.weeks, after };
+    const depth = (x: AddedLoad): number => x.after ?? Infinity;
+    if (!best || depth(row) > depth(best)) best = row;
+  }
+  return best;
 }
 
 /** A process id as words: "stress-relief" reads "stress relief". */

@@ -4,9 +4,10 @@
 // selling hours with the reach they buy. Every evaluated price on this page is the sim's own. The
 // page states what a bid is and what happened to it, never what to bid.
 import type { EvaluatedBid, ShopMove, ShopView } from '../shared/game';
-import { OUTCOME_LABEL, awardRows, barParts, processName, requestRows, sellingFacts, type AwardRow, type RequestRow } from './board-model';
+import { OUTCOME_LABEL, addedLoad, awardRows, barParts, processName, requestRows, sellingFacts, type AwardRow, type RequestRow } from './board-model';
 import { buildupTable } from './buildup';
-import { h, pct, usd } from './dom';
+import { h, num, pct, usd } from './dom';
+import { laneModel, weeksText } from './load';
 import { estimateQuote } from './quote-math';
 
 type Submit = (m: ShopMove) => void;
@@ -53,6 +54,10 @@ function topStrip(view: ShopView, submit: Submit): HTMLElement | null {
   const sell = sellingFacts(view);
   if (!sell) return null;
   const set = (hours: number) => submit({ type: 'set-selling', hours });
+  // The work standing at the owner's station against the hours selling leaves it (issue #97).
+  const ownerSt = view.stations.find(x => x.id === view.selling?.station);
+  const lane = ownerSt ? laneModel(view, ownerSt) : null;
+  const backlog = lane ? { text: `${num(lane.queue + lane.back)} h of work there: ${weeksText(lane.weeks)}`, over: lane.weeks === null || lane.weeks > 1 } : null;
   const reachPct = Math.round(sell.reach * 100);
   return h('div', { class: 'boardtop' },
     h('div', { class: 'gauge', title: TIP.reach },
@@ -65,7 +70,8 @@ function topStrip(view: ShopView, submit: Submit): HTMLElement | null {
         h('button', { type: 'button', class: 'mini step', id: 'sell-less', 'aria-label': 'One hour less selling a week', disabled: sell.hours <= 0, onclick: () => set(sell.hours - 1) }, '\u2212'),
         h('strong', { id: 'sell-hours' }, `${sell.hours} h`),
         h('button', { type: 'button', class: 'mini step', id: 'sell-more', 'aria-label': 'One hour more selling a week', disabled: sell.hours >= sell.max, onclick: () => set(sell.hours + 1) }, '+')),
-      sell.station ? h('span', { class: 'small muted', id: 'sell-left' }, `${sell.left} h a week left at ${sell.station}`) : null),
+      sell.station ? h('span', { class: 'small muted', id: 'sell-left' }, `${sell.left} h a week left at ${sell.station}`) : null,
+      backlog ? h('span', { class: `small ${backlog.over ? 'over' : 'muted'}`, id: 'sell-backlog' }, backlog.text) : null),
     h('div', { class: 'gauge', title: TIP.record },
       h('span', { class: 'glabel' }, 'Shop record'),
       h('strong', { id: 'shop-record' }, pct(view.deliveryScore ?? 0))));
@@ -85,6 +91,7 @@ function requestCard(row: RequestRow, on: boolean, pick: () => void): HTMLElemen
 function bidPanel(view: ShopView, row: RequestRow, ts: BoardTabState, submit: Submit, priceBid: PriceBid, rerender: () => void): HTMLElement {
   const r = row.request;
   const est = estimateQuote(view, r.family, r.quantity);
+  const added = est ? addedLoad(view, est) : null;
   const priceIn = h('input', { type: 'number', min: 0, step: 1, value: ts.price, id: 'bprice', 'aria-label': 'Bid price per part in dollars' });
   const promiseIn = h('input', { type: 'number', min: view.day, step: 1, value: ts.promise, id: 'bpromise', 'aria-label': 'Promise day' });
   const send = h('button', { type: 'button', class: 'primary', id: 'bsend', disabled: true }, row.bid ? 'Change bid' : 'Bid');
@@ -128,6 +135,7 @@ function bidPanel(view: ShopView, row: RequestRow, ts: BoardTabState, submit: Su
       send,
       h('span', { class: 'small muted', title: TIP.sealed }, row.bid ? `Sealed bid: ${usd(row.bid.pricePerPart)}, day ${row.bid.promiseDay}` : 'Sealed until the award')),
     result,
+    added ? h('p', { class: 'small', id: 'bid-adds' }, `Adds ${num(added.hours)} h at ${added.name}: `, h('span', { class: added.after === null || added.after > 1 ? 'over' : '' }, `${weeksText(added.before)} to ${weeksText(added.after)}`), ' of work.') : null,
     est ? h('details', { class: 'buildupbox' }, h('summary', {}, 'Cost by step'), buildupTable(view, est, r.needDay)) : null);
 }
 

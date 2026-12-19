@@ -60,6 +60,8 @@ export interface StationState {
   working: boolean;
   /** True when its people are in this hour, working or not. Absent for stations that need nobody. */
   staffed?: boolean;
+  /** True in an hour the owner would be at this station and is out selling. */
+  away?: boolean;
 }
 
 /** What a station is doing in the hour that starts at view.tick, asked of the sim's calendar. */
@@ -74,7 +76,12 @@ export function stationState(view: ShopView, st: Station): StationState {
   const crewAt = st.crewFrom ?? st.id;
   if ((view.crew[crewAt] ?? 0) === 0) return { text: 'no crew', working: false };
   const shift = shiftNow(view, st);
-  if (shift === null) return { text: 'off shift', working: false, staffed: false };
+  if (shift === null) {
+    // The owner's station in an hour the owner would be here but is out selling (issue #97).
+    const sell = view.selling;
+    if (sell && sell.station === st.id && sell.hoursPerWeek > 0 && stationHoursFor({ ...view, selling: { ...sell, hoursPerWeek: 0 } }, st, view.tick) > 0) return { text: 'owner out selling', working: false, staffed: false, away: true };
+    return { text: 'off shift', working: false, staffed: false };
+  }
   const name = shift === 'day' ? 'on shift' : shift === 'second' ? 'second shift' : 'overtime';
   return { text: inWork ? `working, ${name}` : `${name}, idle`, working: inWork, staffed: true };
 }

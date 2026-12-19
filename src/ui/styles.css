@@ -460,6 +460,32 @@ tr.shortjob td { background: var(--sel); }
 .buildupbox summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
 .boardlow { margin-top: 16px; }
 
+/* The watch bar (watch.ts): record marks, jobs projected late, the bottleneck, the owner's week. */
+.watch { border-bottom: 1px solid var(--rule); background: var(--sheet); }
+.watchbar { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: stretch; padding: 4px 14px; }
+.wbtn { display: inline-flex; align-items: center; gap: 7px; min-height: 30px; padding: 2px 10px; border: 1px solid var(--hair); background: #fff; color: var(--ink); font: inherit; text-align: left; }
+button.wbtn { cursor: pointer; }
+button.wbtn:hover, button.wbtn[aria-expanded="true"] { border-color: var(--ink); }
+.wbtn strong { font: 700 14px var(--tech); }
+.wbtn.over { border-color: var(--red); }
+.wbtn.over strong { color: var(--red); }
+.marks { display: inline-flex; gap: 2px; }
+.mk { display: inline-block; width: 11px; height: 11px; border: 1px solid var(--ink); font: 700 10px/9px var(--tech); text-align: center; font-style: normal; color: #fff; vertical-align: -1px; }
+.mk.good { background: #0b7a53; border-color: #0b7a53; }
+.mk.bad { background: var(--red); border-color: var(--red); }
+.mk.none { border-color: var(--rule); }
+.split { display: inline-flex; width: 70px; height: 10px; border: 1px solid var(--ink); background: #fff; }
+.split .at { background: var(--ink); }
+.split .sell { background: #f0a400; }
+.watchpanel { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 28px; padding: 6px 14px 10px; border-top: 1px solid var(--hair); max-height: 46vh; overflow-y: auto; }
+.watchpanel h3 { margin: 4px 0; font: 600 12px var(--tech); text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.wlist { list-style: none; margin: 0; padding: 0; }
+.wlist li { padding: 2px 0; }
+.wlist.hits { margin-bottom: 12px; }
+.review .watch { border-top: 1px solid var(--rule); }
+.sctag.away { border-style: dashed; }
+.outlook { white-space: nowrap; }
+
 /* Touch screens of any size: tap targets at least 44 px. */
 @media (pointer: coarse) {
   .speed, .tab, .primary, .close, .barbtn, .offer, .strip, .lrow { min-height: 44px; }
@@ -568,6 +594,16 @@ tr.shortjob td { background: var(--sel); }
   .quoteform label { display: flex; align-items: center; gap: 6px; }
   .quoteform input { width: 110px; min-height: 44px; font-size: 16px; }
 
+  /* Watch bar: chips wrap, each a full tap target; the lists stack. */
+  .watchbar { padding: 4px 8px; gap: 4px; }
+  .wbtn { min-height: 44px; padding: 2px 8px; gap: 6px; }
+  .wbtn.owner .small { display: none; }
+  /* A phone keeps the bar to one row: the strip under it already names the bottleneck, and an owner
+     with every hour at the station has nothing to show. */
+  .watch:not(.review .watch) #w-bn, .wbtn.owner.allhere, .wbtn .worst { display: none; }
+  .mk { width: 9px; height: 9px; font-size: 8px; line-height: 7px; }
+  .marks { gap: 1px; }
+  .watchpanel { grid-template-columns: 1fr; padding: 6px 10px 10px; }
   /* Board tab: gauges stack, bars give up the name column's width, legends sit under the bar. */
   .boardtop { gap: 6px 18px; padding: 6px 10px; }
   .gauge { flex: 1 1 100%; flex-wrap: wrap; }
