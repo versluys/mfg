@@ -54,6 +54,14 @@ export function crewFactor(s: SimState, st: Station): number {
   if (st.kind === 'outside') return 0;
   if (isBatch(st)) return 1;
   if (!st.needsOperator) return 1;
+  if (st.crewFrom !== undefined) {
+    // A station worked by another station's people (issue #77): as many of them as it has room for,
+    // on each shift they work.
+    const host = crewHost(s, st);
+    const split = shiftCrew(host, s.crew[host.id] ?? 0);
+    const room = st.peoplePerShift ?? Infinity;
+    return Math.min(room, split.day) + Math.min(room, split.second);
+  }
   // People with a place to work: both shifts, up to the station's room on each (issue #54).
   const split = shiftCrew(st, s.crew[st.id] ?? 0);
   return split.day + split.second;
@@ -64,6 +72,12 @@ export function crewFactor(s: SimState, st: Station): number {
  * shift by shift, with any weekend overtime (calendar.ts); the others from the plain calendar.
  */
 export function stationHoursAt(s: SimState, st: Station, tick: Tick): number {
+  if (st.crewFrom !== undefined && isCrewed(st)) {
+    // What it could work this hour if the host's people came to it: no more than it has room for.
+    const host = crewHost(s, st);
+    const hours = crewHoursAt(host, s.crew[host.id] ?? 0, s.overtime[host.id] ?? 0, tick);
+    return Math.min(st.peoplePerShift ?? Infinity, hours);
+  }
   if (isCrewed(st)) return crewHoursAt(st, s.crew[st.id] ?? 0, s.overtime[st.id] ?? 0, tick);
   return crewFactor(s, st) * hoursAvailable(st, tick);
 }
@@ -75,8 +89,68 @@ export function stationHoursAt(s: SimState, st: Station, tick: Tick): number {
  */
 export function weeklyCapacity(s: SimState, st: Station): number {
   // Each weekend day of overtime adds one more day of everyone's hours.
-  const overtime = isCrewed(st) ? (s.overtime[st.id] ?? 0) / SHIFT_DAYS : 0;
+  // A station worked by another's people follows that station's overtime.
+  const overtime = isCrewed(st) ? (s.overtime[crewHost(s, st).id] ?? 0) / SHIFT_DAYS : 0;
   return crewFactor(s, st) * st.hoursPerTurn * (1 + overtime);
+}
+
+// ---------- A station worked by another station's people (Eric, Dec 18; issue #77) ----------
+
+/** The station whose people work this one: the one named by crewFrom, else itself. */
+export function crewHost(s: SimState, st: Station): Station {
+  if (st.crewFrom === undefined) return st;
+  return s.stations.find(x => x.id === st.crewFrom) ?? st;
+}
+
+/** The stations that have no people of their own and are worked by this station's people. */
+export function crewBorrowers(s: SimState, host: Station): Station[] {
+  return s.stations.filter(x => x.crewFrom === host.id && x.id !== host.id && isCrewed(x));
+}
+
+/**
+ * How long the work a station would do next has waited: the tick it joined the queue, then the lot's
+ * number, so of two lots queued in the same hour the one released first counts as waiting longer.
+ * Null when the station has nothing to do.
+ */
+function waitingSince(s: SimState, st: Station): [number, number] | null {
+  const active = s.flow.active[st.id];
+  const ids = active ? active.lots : queuedLots(s, st.id).slice(0, 1).map(l => l.id);
+  if (ids.length === 0) return null;
+  const since = Math.min(...ids.map(id => s.flow.queuedAt[id] ?? -1));
+  const lot = Math.min(...ids.map(id => Number(id.replace(/\D/g, '')) || 0));
+  return [since, lot];
+}
+
+/**
+ * One hour at a station and the stations its people also work. The people who are in make one pool
+ * of hours, and an hour spent at one station is an hour not spent at another.
+ *
+ * People go to work in the order it has waited. First each station with work gets one person, the
+ * station whose next lot has waited longest first, while people last. Then whoever is left joins the
+ * stations in the same order, up to each one's room. A borrowing station never takes more than it
+ * has room for (one saw, one person). Hours a station cannot use go back to the pool.
+ * Returns the hours worked at each.
+ */
+export function workShared(s: SimState, host: Station, borrowers: Station[], tick: Tick, done: DoneLot[]): Record<StationId, number> {
+  const worked: Record<StationId, number> = {};
+  let pool = stationHoursAt(s, host, tick);
+  const order = [host, ...borrowers]
+    .map((st, i) => ({ st, since: waitingSince(s, st), i }))
+    .filter((x): x is { st: Station; since: [number, number]; i: number } => x.since !== null)
+    .sort((a, b) => a.since[0] - b.since[0] || a.since[1] - b.since[1] || a.i - b.i);
+  const room = (st: Station): number => (st.id === host.id ? Infinity : st.peoplePerShift ?? Infinity);
+  for (const first of [true, false]) {
+    for (const { st } of order) {
+      if (pool <= EPS) break;
+      const left = room(st) - (worked[st.id] ?? 0);
+      const share = Math.min(pool, first ? 1 : Infinity, left);
+      if (share <= EPS) continue;
+      const w = workStation(s, st, share, done);
+      worked[st.id] = (worked[st.id] ?? 0) + w;
+      pool -= w;
+    }
+  }
+  return worked;
 }
 
 /**
@@ -236,7 +310,9 @@ export function findBottleneck(s: SimState): StationId | null {
   let bestRatio = 0;
   for (const st of s.stations) {
     if (st.kind === 'outside') continue;
-    const q = forwardHours(s, st);
+    // People shared with other stations are counted once: a host is measured with the work of the
+    // stations its people also run. Each of those is still measured alone, against its own room.
+    const q = forwardHours(s, st) + crewBorrowers(s, st).reduce((n, b) => n + forwardHours(s, b), 0);
     if (q <= EPS) continue;
     const cap = weeklyCapacity(s, st);
     const ratio = cap > 0 ? q / cap : Infinity;

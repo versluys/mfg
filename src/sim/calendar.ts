@@ -121,6 +121,13 @@ export type Roster = Pick<ShopView, 'stations' | 'crew'> & { overtime?: Record<S
 /** Hours of work a station can do in the hour starting at `tick`, for the screens: crewed stations from their roster, others from the plain calendar. */
 export function stationHoursFor(roster: Roster, station: Station, tick: Tick): number {
   if (!isCrewed(station)) return hoursAvailable(station, tick);
+  if (station.crewFrom !== undefined) {
+    // Worked by another station's people (issue #77): the hours it could work if they came to it.
+    const host = roster.stations.find(x => x.id === station.crewFrom);
+    if (!host) return 0;
+    const hours = crewHoursAt(host, roster.crew[host.id] ?? 0, roster.overtime?.[host.id] ?? 0, tick);
+    return Math.min(station.peoplePerShift ?? Infinity, hours);
+  }
   return crewHoursAt(station, roster.crew[station.id] ?? 0, roster.overtime?.[station.id] ?? 0, tick);
 }
 

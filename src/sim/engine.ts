@@ -12,7 +12,7 @@ import {
 } from '../shared/game';
 import { accrueOvertime, addHire, addPerson, collectReceipts, letGo, money, payOvertime, payWages, quote, refreshOffers, reportEscapes, setOvertime, shipFinishedJobs, shipShort } from './cash';
 import { shiftCrew } from './calendar';
-import { computeLoads, crewFactor, findBottleneck, forwardHours, queuedLots, routeLot, stationHoursAt, workStation, round } from './flow';
+import { computeLoads, crewBorrowers, crewFactor, findBottleneck, forwardHours, queuedLots, routeLot, stationHoursAt, workShared, workStation, round } from './flow';
 import { rulesFor } from './scenario';
 import { MoveError, type DoneLot, type ScenarioRules, type SimState } from './types';
 import { completeStep, remake, yieldOf } from './yield';
@@ -48,7 +48,7 @@ function validate(start: StartingShop): void {
 export function createGame(start: StartingShop, seed: number, rules: ScenarioRules = rulesFor(start)): SimState {
   validate(start);
   const stations = clone(start.stations);
-  const crew: Record<string, number> = Object.fromEntries(stations.filter(s => s.needsOperator).map(s => [s.id, start.crew[s.id] ?? 0]));
+  const crew: Record<string, number> = Object.fromEntries(stations.filter(s => s.needsOperator && s.crewFrom === undefined).map(s => [s.id, start.crew[s.id] ?? 0]));
   const s: SimState = {
     tick: 0,
     phase: 'week-review',
@@ -153,6 +153,11 @@ export function applyMove(state: SimState, move: ShopMove): SimState {
       if (!st) throw new MoveError(`No station ${move.station}.`);
       if (st.cycleHours !== undefined) throw new MoveError(`${st.name} runs its cycles in clock time once loaded; another person adds no hours there.`);
       if (!st.needsOperator) throw new MoveError(`${st.name} runs unattended; another person adds no hours there.`);
+      if (st.crewFrom !== undefined) {
+        // No people of its own (issue #77): the people are hired where they belong.
+        const host = s.stations.find(x => x.id === st.crewFrom);
+        throw new MoveError(`${host?.name ?? st.crewFrom}'s people run ${st.name}. Hire at ${host?.name ?? st.crewFrom}.`);
+      }
       // Refused, with nothing changed, when both shifts are full (issue #54).
       const { person, wage } = addHire(s, st);
       s.crew[st.id] = (s.crew[st.id] ?? 0) + 1;
@@ -257,7 +262,7 @@ function buyStation(s: SimState, proto: Station): void {
   const price = station.purchasePrice ?? 0;
   s.stations.push(station);
   s.lastFamily[id] = null;
-  if (station.needsOperator) s.crew[id] = 0;
+  if (station.needsOperator && station.crewFrom === undefined) s.crew[id] = 0;
   s.flow.active[id] = null;
   s.cash -= price;
   s.ledger.push({ turn: s.turn, kind: 'purchase', amount: -price, note: `Bought ${station.name}` });
@@ -283,12 +288,22 @@ function tickOnce(s: SimState): void {
   for (const d of back) completeStep(s, d);
   const done: DoneLot[] = [];
   for (const st of s.stations) {
+    // A station worked by another station's people takes its hours with that station, below.
+    if (st.crewFrom !== undefined) continue;
     const avail = stationHoursAt(s, st, s.tick);
     accrueOvertime(s, st, s.tick);
     s.flow.weekAvailable[st.id] = (s.flow.weekAvailable[st.id] ?? 0) + avail;
+    const borrowers = crewBorrowers(s, st);
+    for (const b of borrowers) s.flow.weekAvailable[b.id] = (s.flow.weekAvailable[b.id] ?? 0) + stationHoursAt(s, b, s.tick);
     if (avail <= 0) continue;
-    const worked = workStation(s, st, avail, done);
-    s.flow.weekWorked[st.id] = (s.flow.weekWorked[st.id] ?? 0) + worked;
+    if (borrowers.length === 0) {
+      const worked = workStation(s, st, avail, done);
+      s.flow.weekWorked[st.id] = (s.flow.weekWorked[st.id] ?? 0) + worked;
+      continue;
+    }
+    // One pool of hours for the station and the stations its people also run (issue #77).
+    const worked = workShared(s, st, borrowers, s.tick, done);
+    for (const [id, w] of Object.entries(worked)) s.flow.weekWorked[id] = (s.flow.weekWorked[id] ?? 0) + w;
   }
   s.tick += 1;
   // Each finished lot's step makes its defects, an inspection finds some, and the lot moves on (yield.ts).

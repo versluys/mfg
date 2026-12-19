@@ -96,6 +96,21 @@ Eric asked for a crew page that shows who works where, with names and years of e
 
 **The view.** `ShopView.people` lists everyone in the order they joined, with their station, shift and current weekly wage. It agrees with `crew` and `labor` for every station. The view never says who the next hire would be: `labor.nextHire` gives the shift and wage only.
 
+## 3c. A station worked by another station's people (Eric, Dec 18; design 4; issue #77)
+
+Eric, Dec 18: "billet is cut from bar on the bandsaw. We should have a bandsaw station." The Lead's reading (design 4): the bandsaw has no people of its own; the bench's technicians run it, one at a time. This is the game's first shared labor. The contract field is `Station.crewFrom`.
+
+- A station with `crewFrom` has no entry in `crew`, `labor` or `people`. Hiring there is refused with the name of the station to hire at. So is setting its overtime: it follows the other station's.
+- Its `peoplePerShift` is how many people can work it at once. Its `hoursPerTurn` should equal the other station's, since they are the same people's hours.
+- **One pool of hours.** In each game hour the people who are in at the named station (section 3a, overtime included) make one pool for that station and every station that borrows from it. An hour worked at one is an hour not worked at another.
+- **Who goes where.** People go to work in the order it has waited. The station whose next lot has waited longest gets one person first, then the next station, while people last. Whoever is left joins the stations in the same order, up to each one's room. Of two lots queued in the same hour, the one released first has waited longer. Hours a station cannot use go back to the pool.
+- With one technician, the saw and the bench take turns by how long their work has waited. With two in, one saws while the other is at the bench.
+- **Capacity.** A borrowing station's weekly capacity is the hours it could work if the people gave it all their time, limited by its room: with one technician the saw has 40 h, with a second shift 80 h.
+- **Available hours and utilization** for the borrowing station count the hours it could have worked. The two stations' worked hours together never exceed the people's hours.
+- **The bottleneck counts shared people once.** The named station is ranked on its own forward load plus the forward load of the stations its people also run, against its own capacity. A borrowing station is also ranked alone, against its own room.
+- A bought copy of a borrowing station borrows from the same people.
+- With nobody at the named station, neither works.
+
 ## 4. Stations, queues and work (design 4)
 
 - Each lot (a group of parts from one job moving together) waits in the queue of the station for its current route step. Route steps name a process; several steps may share a process and so share one station (depowder, saw and support removal all queue at the bench).

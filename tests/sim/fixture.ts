@@ -219,3 +219,29 @@ export const yieldRules = (o: Partial<ScenarioRules> = {}): ScenarioRules => ({
   escapeReportDays: 10,
   ...o,
 });
+
+/**
+ * A bench and a saw for shared labor (issue #77). The saw has no people of its own: the bench's
+ * technicians run it, one at a time. A cut part takes 1 h at the saw and then 1 h at the bench; a
+ * filed part only 1 h at the bench. The mill stands apart with its own machinist.
+ */
+export function sawShop(jobs: { family: 'cut' | 'filed' | 'block'; quantity: number }[] = [], technicians = 1): StartingShop {
+  return {
+    cash: 50_000,
+    stations: [
+      station({ id: 'saw', name: 'Saw', process: 'saw', peoplePerShift: 1, crewFrom: 'bench' }),
+      station({ id: 'bench', name: 'Bench', process: 'bench', kind: 'bench', peoplePerShift: 2 }),
+      station({ id: 'mill', name: 'Mill', process: 'mill', peoplePerShift: 1 }),
+    ],
+    crew: { bench: technicians, mill: 1 },
+    overheadPerTurn: 0,
+    families: [
+      { id: 'cut', name: 'Cut part', materialCostPerPart: 0, route: [stepAt('saw', 1), stepAt('bench', 1)] },
+      { id: 'filed', name: 'Filed part', materialCostPerPart: 0, route: [stepAt('bench', 1)] },
+      { id: 'block', name: 'Block', materialCostPerPart: 0, route: [stepAt('mill', 1)] },
+    ],
+    customers: [],
+    offers: [],
+    jobs: jobs.map((j, i) => wonJob(`W${i + 1}`, j.family, j.quantity)),
+  };
+}
