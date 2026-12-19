@@ -156,6 +156,14 @@ The Lead's reading, each line open to Eric's correction:
 - **AI shops** in this slice only bid on buyer requests. Each has one to three processes, weekly capacity, a queue, a base price that rises as it fills, a promise date that grows as u / (1 - u), and a reliability that sets how late it actually delivers. It declines above 95% load. The player never sees a queue, only bids won and lost and each shop's delivery record.
 - **Not in this slice:** process requests, buying a step from another shop, selling spare hours, evidence tiers and qualification, regional gaps. The fixed outside stand-in stays.
 
+The contract for this slice (`src/shared/game.ts`): `BoardRfq`, `BoardBid`, `EvaluatedBid`, `BoardAward`, `RivalShop`, `Selling`, the `buyer` mark on a customer, and the moves `bid` and `set-selling`. Further readings made in writing it:
+
+- A bid is a price per part and a promise date. One bid a request; a new one replaces it until bids close.
+- The daily cost of delay is written in the request, so every bidder can price lateness before bidding.
+- A request nobody bids on is awarded to nobody.
+- Bids and selling hours are set at the week review, like quotes.
+- Selling hours cannot exceed the owner's hours at their station.
+
 ## 6. Data model
 
 The typed contract lives in `src/shared/game.ts`. The Lead extends it for each phase in its own PR before dependent work starts.
