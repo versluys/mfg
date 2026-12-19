@@ -53,7 +53,9 @@ export function installTips(): void {
     const r = t.getBoundingClientRect();
     show(text, r.left + r.width / 2, r.bottom - 10);
   });
-  document.addEventListener('focusout', hide);
+  // Only a term that opened its tip by focus closes it by losing focus. On a touch screen a tap moves
+  // focus after the tip has opened (off the Continue button, say), and that must not close it.
+  document.addEventListener('focusout', e => { if ((e.target as Element).tagName === 'ABBR') hide(); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape') hide(); });
   window.addEventListener('scroll', hide, true);
 }

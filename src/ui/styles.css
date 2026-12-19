@@ -418,12 +418,57 @@ tr.shortjob td { background: var(--sel); }
 .reviewtitle { display: flex; align-items: baseline; gap: 16px; }
 .reviewacts { display: contents; }
 
+/* The Board tab (board.ts): reach and selling, requests, the bid form, awards, other shops. */
+.boardtop { display: flex; flex-wrap: wrap; gap: 8px 30px; align-items: center; border: 1px solid var(--rule); background: var(--sheet); padding: 8px 12px; margin-bottom: 10px; }
+.gauge { display: flex; align-items: center; gap: 8px; }
+.glabel { font: 600 11.5px var(--tech); color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+.gauge strong { font: 700 15px var(--tech); }
+.meter { display: inline-block; width: 150px; height: 10px; border: 1px solid var(--ink); background: #fff; }
+.meter > span { display: block; height: 100%; background: var(--ink); }
+.stepper { display: inline-flex; align-items: center; gap: 8px; }
+.stepper strong { min-width: 34px; text-align: center; }
+.mini.step { width: 28px; height: 26px; padding: 0; font: 700 15px var(--tech); }
+.tag { display: inline-block; margin-left: 6px; padding: 0 6px; font: 700 10.5px var(--tech); border: 1px solid var(--ink); vertical-align: 1px; white-space: nowrap; }
+.tag.bidin { background: var(--ink); color: #fff; }
+.tag.last { border-color: var(--red); color: var(--red); }
+.tag.won { background: #0b7a53; border-color: #0b7a53; color: #fff; }
+.tag.lost { background: var(--red); border-color: var(--red); color: #fff; }
+.tag.nobid, .tag.none { color: var(--muted); border-color: var(--rule); }
+.award .tag { margin-left: 0; }
+.bidpanel h2 { margin-top: 6px; }
+.bidpanel > .small { margin: 0; }
+.bidfacts { display: flex; flex-wrap: wrap; gap: 4px 24px; margin: 8px 0 0; }
+.pbar { display: grid; grid-template-columns: 150px minmax(0, 1fr) 84px; gap: 8px; align-items: center; margin: 5px 0 1px; }
+.pwho { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ptrack { display: flex; height: 14px; background: var(--grid); border: 1px solid var(--hair); }
+.pseg.bid, .pkey.bid::before { background: var(--ink-2); }
+.pseg.late, .pkey.late::before { background: #f0a400; }
+.pseg.risk, .pkey.risk::before { background: var(--red); }
+.ptotal { text-align: right; font: 700 13px var(--tech); }
+.plegend { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 12px; color: var(--ink-2); margin: 0 0 6px 158px; }
+.pkey::before { content: ''; display: inline-block; width: 9px; height: 9px; margin-right: 4px; }
+.pkey.sum::before { content: none; }
+.pkey.sum { font-weight: 700; color: var(--ink); }
+.award { border: 1px solid var(--rule); border-left: 4px solid var(--rule); background: var(--sheet); padding: 7px 10px; margin-bottom: 8px; }
+.award.won { border-left-color: #0b7a53; }
+.award.lost { border-left-color: var(--red); }
+.awardhead { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; margin-bottom: 2px; }
+.rival { display: grid; grid-template-columns: 1fr auto; gap: 0 10px; border-bottom: 1px solid var(--hair); padding: 6px 0; }
+.rival .small { grid-column: 1; }
+.rscore { grid-column: 2; grid-row: 1 / span 2; align-self: center; font: 700 15px var(--tech); }
+.buildupbox { margin-top: 10px; }
+.buildupbox summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
+.boardlow { margin-top: 16px; }
+
 /* Touch screens of any size: tap targets at least 44 px. */
 @media (pointer: coarse) {
   .speed, .tab, .primary, .close, .barbtn, .offer, .strip, .lrow { min-height: 44px; }
   .mini { min-width: 44px; min-height: 44px; font-size: 14px; }
   .speed { min-width: 44px; }
   .lotsize { min-height: 44px; }
+  .buildupbox summary { min-height: 44px; display: flex; align-items: center; gap: 8px; }
+  .buildupbox summary::before { content: '+'; font: 700 16px var(--tech); }
+  .buildupbox[open] summary::before { content: '\2212'; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -501,6 +546,8 @@ tr.shortjob td { background: var(--sel); }
   .hidefloor { display: inline-block; }
   .review .primary { margin-left: 0; }
   .review .tabs { order: 3; width: 100%; margin-left: 0; display: grid; grid-template-columns: repeat(4, 1fr); }
+  .review .tabs.n5 { grid-template-columns: repeat(5, 1fr); }
+  .tabs.n5 .tab { font-size: 12px; line-height: 1.15; }
   .crewgrid { grid-template-columns: 1fr; }
   .tbl.stack.crewtbl td.act { text-align: right; }
   .tbl.stack.crewtbl td.act::before { content: none; }
@@ -520,6 +567,18 @@ tr.shortjob td { background: var(--sel); }
   .quoteform { flex-wrap: wrap; gap: 10px; }
   .quoteform label { display: flex; align-items: center; gap: 6px; }
   .quoteform input { width: 110px; min-height: 44px; font-size: 16px; }
+
+  /* Board tab: gauges stack, bars give up the name column's width, legends sit under the bar. */
+  .boardtop { gap: 6px 18px; padding: 6px 10px; }
+  .gauge { flex: 1 1 100%; flex-wrap: wrap; }
+  .meter { flex: 1 1 80px; width: auto; }
+  .mini.step { width: 44px; height: 44px; font-size: 20px; }
+  .pbar { grid-template-columns: 92px minmax(0, 1fr) 72px; gap: 6px; }
+  .plegend { margin-left: 0; }
+  .buildupbox summary { min-height: 44px; display: flex; align-items: center; gap: 8px; }
+  .buildupbox summary::before { content: '+'; font: 700 16px var(--tech); }
+  .buildupbox[open] summary::before { content: '\2212'; }
+  .bidfacts { gap: 2px 16px; }
 
   /* Wide tables become one card per row, each value beside its column heading (dom.ts stacked). */
   .tbl.stack thead { display: none; }

@@ -63,7 +63,9 @@ export function weeklyHours(view: ShopView, st: Station): number {
   const lab = view.labor?.find(l => l.station === st.id);
   const people = lab ? lab.dayShift + lab.secondShift : Math.max(0, view.crew[st.id] ?? 0);
   const overtime = lab ? (view.overtime?.[st.id] ?? 0) / SHIFT_DAYS : 0;
-  return st.hoursPerTurn * people * (1 + overtime);
+  // Hours the owner spends selling are not worked here (the sim takes them from the owner's station).
+  const sold = view.selling?.station === st.id ? Math.min(st.hoursPerTurn, view.selling.hoursPerWeek) : 0;
+  return Math.max(0, st.hoursPerTurn * people - sold) * (1 + overtime);
 }
 
 /** What a station costs in a week: its fixed cost, its people's wages, and its overtime while that is on. */
