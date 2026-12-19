@@ -155,6 +155,31 @@ describe('Option A data', () => {
     expect(everyone.filter((p) => p.owner).length).toBe(1);
   });
 
+  it('yield numbers (issue #76): rates rise with load and changeovers, and what can be reworked is', () => {
+    expect(optionASettings.defectLoadRise).toBeGreaterThan(0);
+    expect(optionASettings.changeoverDefectFactor).toBeGreaterThan(1);
+    expect(optionASettings.escapeReportDays).toBeGreaterThan(0);
+    for (const fam of shop.families) {
+      for (const [i, step] of fam.route.entries()) {
+        // Even a station worked flat out, straight after a changeover, leaves most parts good.
+        const worst = step.baseDefectRate * (1 + optionASettings.defectLoadRise) * optionASettings.changeoverDefectFactor;
+        expect(worst, `${fam.id} ${step.label}`).toBeLessThan(0.25);
+        if (step.onDefect === 'rework') {
+          // Rework returns to the same step or an earlier one, never forward past the defect.
+          expect(step.reworkToStep, `${fam.id} ${step.label}`).toBeDefined();
+          expect(step.reworkToStep!).toBeLessThanOrEqual(i);
+        }
+        // Truth 3: no inspection finds everything.
+        if (step.catchRate !== undefined) expect(step.catchRate).toBeLessThan(1);
+      }
+      // A printed defect and a machined one cannot be put right: metal is missing or in the wrong place.
+      expect(fam.route.find((r) => r.process === 'print')!.onDefect).toBe('scrap');
+      expect(fam.route.find((r) => r.process === 'machining')!.onDefect).toBe('scrap');
+      // Support removal leaves marks a technician can dress out by hand.
+      expect(fam.route.find((r) => r.label === 'support removal and hand finish')!.onDefect).toBe('rework');
+    }
+  });
+
   it('clients have company names (Eric, Dec 18), each with what the company makes beside it', () => {
     const names = shop.customers.map((c) => c.name);
     expect(new Set(names).size).toBe(names.length);

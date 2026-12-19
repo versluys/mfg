@@ -424,6 +424,11 @@ export const optionASettings: ScenarioSettings = {
   inspectionSampling: { inspection: 1 }, // tuning: inspect every part at the start
   secondShiftPremium: 0.2, // tuning: set by Eric, Dec 18 (issue #54): second shift pays 20% over the day wage
   overtimeRate: 1.5, // sourced [S9]: the US Fair Labor Standards Act floor for hours over 40 in a workweek
+  // Yield (Eric, Dec 18: "scrap isn't a factor yet and needs to be"; issues #5 and #76). No published
+  // source gives these for this cast (design 5.6, assumption 3), so all three are invented.
+  defectLoadRise: 1, // tuning: a station that worked every available hour last week makes defects at twice its base rate
+  changeoverDefectFactor: 1.5, // tuning: the first lot after a changeover has half again the usual defects
+  escapeReportDays: 10, // tuning: the customer finds a bad part at its own incoming inspection or in assembly
 };
 
 /** Weekly loaded cost of each starting person, by station. */
