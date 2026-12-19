@@ -151,6 +151,19 @@ export function markSeen(s: SimState, b: BoardState): void {
   }
 }
 
+/**
+ * The shop's bid on an open request as the buyer will price it today, with the shop's own record
+ * and the scenario's risk markup. For the screens, so they hold no rule. Null with no board, or for
+ * a request that is not open or not seen.
+ */
+export function priceBid(s: SimState, requestId: string, pricePerPart: Usd, promiseDay: Day): EvaluatedBid | null {
+  const b = s.office.board;
+  const data = s.office.rules.board;
+  const req = b?.requests.find(r => r.id === requestId && r.seen);
+  if (!b || !data || !req) return null;
+  return evaluateBid(pricePerPart * req.quantity, promiseDay, req.needDay, req.dailyCostOfDelay, shopScore(s), data.settings.riskMarkup);
+}
+
 // ---------- The other shops (design 5.3) ----------
 
 /** How full a shop is: its other customers' share of its hours plus the board work it has won. */

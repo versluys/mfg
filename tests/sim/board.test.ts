@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { optionA } from '../../src/data/index';
 import type { ShopMove } from '../../src/shared/game';
-import { MoveError, applyMove, buildView, createGame, evaluateBid, hashState, noRules, replay, runToReview, step, weeklyCapacity, type SimState } from '../../src/sim/index';
+import { MoveError, applyMove, buildView, createGame, evaluateBid, hashState, noRules, priceBid, replay, runToReview, step, weeklyCapacity, type SimState } from '../../src/sim/index';
 import { boardRules, boardShop, buyerOf, cashRules, cashShop, rivalOf } from './fixture';
 
 const go = (s: SimState): SimState => applyMove(s, { type: 'end-turn' });
@@ -101,6 +101,17 @@ describe('bidding', () => {
     expect(buildView(s).bids).toEqual([{ request: 'r-1', pricePerPart: 120, promiseDay: 27, turn: 2 }]);
     expect(s.flow.events.at(-1)).toMatch(/^Changed the bid on r-1/);
     expect(s.jobs).toEqual([]);
+  });
+
+  it('priceBid prices a bid before it is sent, exactly as the award will', () => {
+    const s = start();
+    const before = hashState(s);
+    expect(priceBid(s, 'r-1', 126, 30)).toEqual({ bid: 2_520, daysLate: 2, delayCost: 100, deliveryScore: 0.8, riskMarkup: 252, evaluated: 2_872 });
+    expect(hashState(s)).toBe(before);
+    expect(buildView(toAward(bid(s, 'r-1', 126, 30))).awards![0]!.mine).toEqual(priceBid(s, 'r-1', 126, 30));
+    expect(priceBid(s, 'r-9', 126, 30)).toBeNull();
+    expect(priceBid(createGame(cashShop(1), 1, cashRules()), 'r-1', 126, 30)).toBeNull();
+    expect(priceBid(start(boardRules({ buyers: [buyerOf({ knowsAt: 0.9 })] })), 'r-1', 126, 30)).toBeNull();
   });
 
   it('refuses a bid while the clock runs, on a request that is not open, at no price, or for a day gone by', () => {
