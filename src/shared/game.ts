@@ -153,6 +153,52 @@ export interface Job {
   shippedQuantity?: number;
 }
 
+/** Why a delivery counts against the record: shipped past the promise, shipped short, or a defect the customer reported later. */
+export type DeliveryFault = 'late' | 'short' | 'escape';
+
+/**
+ * One delivery as the shop's record counts it (Eric, Dec 18: "I can't see it"; issue #80 section 5).
+ * The record is a share of the last ten; these are the ten, so a screen can show which way it is
+ * moving and what each bad one was.
+ */
+export interface DeliveryMark {
+  job: JobId;
+  customer: CustomerId;
+  /** The day it shipped. */
+  day: Day;
+  /** Shipped by the promise, in full, and no defect reported since. A mark turns bad if a defect is reported later. */
+  good: boolean;
+  /** Why it is not good. Empty when good. More than one can apply. */
+  faults: DeliveryFault[];
+  /** Days shipped past the promise. Zero when on time. */
+  daysLate: number;
+  /** The station where one of the job's lots waited longest in a queue, and that wait in hours on
+   *  the clock (nights and weekends count: the lot was waiting). Absent if no lot ever waited. */
+  waitedAt?: StationId;
+  waitedHours?: number;
+}
+
+/**
+ * Where a released job stands against its promise, as the sim projects it (issue #80 section 5).
+ * The projection runs the shop forward as it is set up now: the same crew, shifts, overtime and
+ * selling hours, the lots already released, no new releases, and no part scrapped or sent back from
+ * here on. It never uses defects nobody has found or draws the game has not made, so it is what a
+ * shop's own schedule would say, not a look at the future. A job loses time against it whenever
+ * something is scrapped or reworked.
+ *
+ * It costs a forward run, so it is not in the view. The sim gives it on request (projectJobs).
+ */
+export interface JobProjection {
+  job: JobId;
+  /** The day the job is projected to ship. Null if it does not ship inside the projection's horizon. */
+  shipDay: Day | null;
+  /** Days past the promise. Zero when projected on time. For a job past the horizon, counted to the horizon's last day. */
+  daysLate: number;
+  /** The station where the job's lots are projected to wait longest from now, and that wait in hours on the clock. */
+  waitsAt?: StationId;
+  waitsHours?: number;
+}
+
 /** A group of parts from one job moving through the route together. */
 export interface Lot {
   id: LotId;
@@ -452,6 +498,9 @@ export interface ShopView {
    *  A shop with no record starts at 0.80. It sets the risk markup on every board bid, so a screen can
    *  show a bid as the buyer will price it. Optional until the sim fills it. */
   deliveryScore?: number;
+  /** The shop's last ten deliveries for any customer, oldest first, as its record counts them. A
+   *  shop with no board has them too. Optional until the sim fills it. */
+  deliveries?: DeliveryMark[];
   /** Plain-language account of what happened last turn, with numbers. No advice. */
   lastTurnEvents: string[];
 }
@@ -460,7 +509,7 @@ export interface ShopView {
  * The sim's full state. Only src/sim/ reads the hidden fields. Same seed plus the same move log
  * reproduces it exactly.
  */
-export interface ShopState extends Omit<ShopView, 'offers' | 'loads' | 'bottleneck' | 'labor' | 'people' | 'yield' | 'board' | 'bids' | 'awards' | 'rivals' | 'selling' | 'deliveryScore' | 'lastTurnEvents'> {
+export interface ShopState extends Omit<ShopView, 'offers' | 'loads' | 'bottleneck' | 'labor' | 'people' | 'yield' | 'board' | 'bids' | 'awards' | 'rivals' | 'selling' | 'deliveryScore' | 'deliveries' | 'lastTurnEvents'> {
   offers: JobOffer[];
   /** Defective parts in each lot that no inspection has found yet. */
   hiddenDefects: Record<LotId, number>;
