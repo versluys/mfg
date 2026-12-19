@@ -45,6 +45,25 @@ function stationHours(demand: Record<string, number>): Record<string, number> {
 const utilization = (hours: Record<string, number>) =>
   Object.fromEntries(shop.stations.map((s) => [s.id, (hours[s.id] ?? 0) / s.hoursPerTurn]));
 
+/**
+ * Station hours with shared people counted once: a station with no people of its own (the bandsaw,
+ * crewFrom) puts its hours on the station whose people run it, because they are the same person's hours.
+ */
+function peopleHours(hours: Record<string, number>): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const s of shop.stations) {
+    const to = s.crewFrom ?? s.id;
+    out[to] = (out[to] ?? 0) + (hours[s.id] ?? 0);
+  }
+  return out;
+}
+const peopleStations = shop.stations.filter((s) => s.needsOperator && s.crewFrom === undefined);
+/** Families printed on a build plate, and the one cut from bar. */
+const printed = shop.families.filter((f) => f.partsPerPlate !== undefined);
+const billet = shop.families.filter((f) => f.partsPerPlate === undefined);
+const only = (demand: Record<string, number>, fams: typeof shop.families) =>
+  Object.fromEntries(Object.entries(demand).filter(([id]) => fams.some((f) => f.id === id)));
+
 describe('Option A data', () => {
   it('labels every number as tuning or sourced', () => {
     for (const file of ['option-a.ts']) {
@@ -71,6 +90,8 @@ describe('Option A data', () => {
         }
         if (st!.kind === 'inspection') expect(step.catchRate).toBeGreaterThan(0);
         if (st!.cycleHours !== undefined) expect(step.partsPerLoad).toBe(optionAPlates[f.id]!.partsPerPlate);
+        // A station run by another's people names a station that has people.
+        if (st!.crewFrom !== undefined) expect(shop.crew[st!.crewFrom]).toBeGreaterThan(0);
         expect(step.baseDefectRate).toBeGreaterThanOrEqual(0);
         expect(step.baseDefectRate).toBeLessThan(1);
       });
@@ -79,31 +100,75 @@ describe('Option A data', () => {
     for (const id of Object.keys(optionAWages)) expect(shop.crew[id]).toBeGreaterThan(0);
     for (const id of Object.keys(optionASettings.inspectionSampling))
       expect(shop.stations.find((s) => s.id === id)?.kind).toBe('inspection');
-    for (const f of shop.families) {
+    for (const f of printed) {
       expect(optionAPlates[f.id]).toBeDefined();
       expect(f.partsPerPlate, `${f.id}: contract partsPerPlate`).toBe(optionAPlates[f.id]!.partsPerPlate);
     }
+    for (const f of billet) expect(optionAPlates[f.id], `${f.id}: no plate`).toBeUndefined();
     for (const p of profiles) {
       expect(shop.families.some((f) => f.id === p.family)).toBe(true);
       expect(shop.customers.some((c) => c.id === p.customer)).toBe(true);
     }
   });
 
-  it('opening book: the bench, a people station, is the busiest station and the printer is about half full', () => {
-    const u = utilization(stationHours(weeklyDemand()));
+  it('printed work: the technician is the busiest person and the printer is about half full', () => {
+    // The steady book of printed parts. The technician's hours are the bench's and the bandsaw's together.
+    const u = utilization(peopleHours(stationHours(only(weeklyDemand(), printed))));
     const busiest = Object.entries(u).sort((a, b) => b[1] - a[1])[0]![0];
     expect(busiest).toBe('bench');
     expect(u.printer).toBeGreaterThan(0.45);
     expect(u.printer).toBeLessThan(0.6);
     expect(u.bench).toBeGreaterThan(0.75);
     expect(u.bench).toBeLessThan(1);
+    expect(u.mill).toBeLessThan(0.6);
+  });
+
+  it('billet work (Eric, Dec 18): cut from bar, milled and inspected, and it fills the mill', () => {
+    expect(billet.map((f) => f.id)).toEqual(['portblock']);
+    const fam = billet[0]!;
+    expect(fam.route.map((r) => r.process)).toEqual(['saw', 'machining', 'inspection']);
+    expect(fam.route.some((r) => r.process === 'print' || r.process === 'stress-relief' || r.process === 'bench')).toBe(false);
+    // Taken on top of the printed book, the billet client's orders put the mill over a week of its
+    // one machinist, while the printer and the furnace see none of it.
+    const printedOnly = utilization(peopleHours(stationHours(only(weeklyDemand(), printed))));
+    const all = utilization(peopleHours(stationHours(weeklyDemand())));
+    expect(all.mill).toBeGreaterThan(1);
+    expect(all.mill! - printedOnly.mill!).toBeGreaterThan(0.4);
+    expect(all.printer).toBe(printedOnly.printer);
+    expect(all.furnace).toBe(printedOnly.furnace);
+    // The technician gives it only the minutes at the saw.
+    expect(all.bench! - printedOnly.bench!).toBeLessThan(0.1);
+    // One client buys it, and that client buys nothing else.
+    const buyers = profiles.filter((p) => p.family === fam.id).map((p) => p.customer);
+    expect(buyers).toEqual(['fluidpower']);
+    expect(profiles.filter((p) => p.customer === 'fluidpower').map((p) => p.family)).toEqual([fam.id]);
+    expect(shop.jobs.some((j) => j.family === fam.id)).toBe(false);
+  });
+
+  it('the bandsaw (Eric, Dec 18) is its own station, run by the bench\u2019s people, and every printed part is cut off there', () => {
+    const saw = stationFor('saw')!;
+    expect(saw).toMatchObject({ id: 'saw', crewFrom: 'bench', peoplePerShift: 1, needsOperator: true });
+    expect(saw.hoursPerTurn).toBe(stationFor('bench')!.hoursPerTurn);
+    // No people, wage or hire option of its own.
+    expect(shop.crew.saw).toBeUndefined();
+    expect(optionAWages.saw).toBeUndefined();
+    expect(optionAHireOptions.some((o) => o.station === 'saw')).toBe(false);
+    for (const f of printed) {
+      const cut = f.route.find((r) => r.label === 'saw off plate')!;
+      expect(cut.process, f.id).toBe('saw');
+      // After stress relief, before support removal.
+      const at = f.route.indexOf(cut);
+      expect(f.route[at - 1]!.process).toBe('stress-relief');
+      expect(f.route[at + 1]!.process).toBe('bench');
+    }
+    expect(stationFor('bench')!.name).not.toMatch(/saw/i);
   });
 
   it('full printer, even mix: every people station is over capacity before the printer is', () => {
-    const perPartPrint = shop.families.map((f) => f.route[0]!.hoursPerPart);
+    const perPartPrint = printed.map((f) => f.route[0]!.hoursPerPart);
     const each = stationFor('print')!.hoursPerTurn / perPartPrint.reduce((a, b) => a + b, 0);
-    const u = utilization(stationHours(Object.fromEntries(shop.families.map((f) => [f.id, each]))));
-    for (const s of shop.stations.filter((s) => s.needsOperator)) expect(u[s.id]).toBeGreaterThan(1);
+    const u = utilization(peopleHours(stationHours(Object.fromEntries(printed.map((f) => [f.id, each])))));
+    for (const s of peopleStations) expect(u[s.id], s.id).toBeGreaterThan(1);
     expect(u.furnace).toBeLessThan(1);
   });
 
@@ -118,7 +183,7 @@ describe('Option A data', () => {
       expect(shop.crew[st.id] ?? 0, `${st.id} starting crew`).toBeLessThanOrEqual(st.peoplePerShift!);
     }
     const room = Object.fromEntries(shop.stations.filter((s) => s.needsOperator).map((s) => [s.id, s.peoplePerShift]));
-    expect(room).toEqual({ bench: 2, mill: 1, inspection: 1 });
+    expect(room).toEqual({ saw: 1, bench: 2, mill: 1, inspection: 1 });
   });
 
   it('second shift pays 20% more and overtime one and a half times (Eric, Dec 18; FLSA floor)', () => {
@@ -173,8 +238,9 @@ describe('Option A data', () => {
         if (step.catchRate !== undefined) expect(step.catchRate).toBeLessThan(1);
       }
       // A printed defect and a machined one cannot be put right: metal is missing or in the wrong place.
-      expect(fam.route.find((r) => r.process === 'print')!.onDefect).toBe('scrap');
       expect(fam.route.find((r) => r.process === 'machining')!.onDefect).toBe('scrap');
+      if (fam.partsPerPlate === undefined) continue;
+      expect(fam.route.find((r) => r.process === 'print')!.onDefect).toBe('scrap');
       // Support removal leaves marks a technician can dress out by hand.
       expect(fam.route.find((r) => r.label === 'support removal and hand finish')!.onDefect).toBe('rework');
     }
@@ -230,7 +296,8 @@ describe('Option A data', () => {
   it('opening book: loads the bench about 1.6 times as hard as the printer, like the steady book', () => {
     const demand: Record<string, number> = {};
     for (const j of shop.jobs) demand[j.family] = (demand[j.family] ?? 0) + j.quantity;
-    const h = stationHours(demand);
+    // The technician's hours: the bench and the bandsaw together.
+    const h = peopleHours(stationHours(demand));
     const ratio = h.bench! / stationFor('bench')!.hoursPerTurn / (h.printer! / stationFor('print')!.hoursPerTurn);
     expect(ratio).toBeGreaterThan(1.3);
     expect(ratio).toBeLessThan(1.9);

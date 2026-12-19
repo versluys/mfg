@@ -57,9 +57,14 @@ describe('what a station costs an hour, wages included (issue #59)', () => {
 
   it('the rate is the station\u2019s weekly cost plus its people\u2019s wages over its weekly hours', () => {
     const v = buildView(createGame(optionA, 1));
-    // Bench: $50 a week and a $1,500 technician over 40 h. Mill: $600 and a $1,700 machinist over 40 h.
-    expect(weeklyCost(v, stationOf(v, 'bench'))).toBe(1_550);
-    expect(rateOf(v, stationOf(v, 'bench'))).toBeCloseTo(38.75, 6);
+    // Bench: $35 a week and a $1,500 technician over 40 h. Mill: $600 and a $1,700 machinist over 40 h.
+    expect(weeklyCost(v, stationOf(v, 'bench'))).toBe(1_535);
+    expect(rateOf(v, stationOf(v, 'bench'))).toBeCloseTo(38.375, 6);
+    // The bandsaw has no people of its own: an hour there is the technician's hour ($1,500 over 40 h)
+    // plus the saw's own $15 a week over the 40 h it could run.
+    expect(weeklyHours(v, stationOf(v, 'saw'))).toBe(40);
+    expect(weeklyCost(v, stationOf(v, 'saw'))).toBe(15);
+    expect(rateOf(v, stationOf(v, 'saw'))).toBeCloseTo(37.5 + 0.375, 6);
     expect(rateOf(v, stationOf(v, 'mill'))).toBeCloseTo(57.5, 6);
     // The owner inspects for nothing; the printer needs nobody.
     expect(rateOf(v, stationOf(v, 'inspection'))).toBe(0);

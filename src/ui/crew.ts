@@ -61,6 +61,13 @@ function roster(view: ShopView, g: CrewGroup, ts: CrewTabState, submit: Submit, 
     }))));
 }
 
+/** Stations with no people of their own that this station's people also run (the bandsaw). */
+function alsoRuns(view: ShopView, g: CrewGroup): HTMLElement | null {
+  const others = view.stations.filter(st => st.crewFrom === g.station.id);
+  if (others.length === 0) return null;
+  return h('p', { class: 'small muted alsoruns' }, `These people also run the ${others.map(st => shortName(st.name).toLowerCase()).join(' and the ')}. An hour there is an hour not here.`);
+}
+
 function hireLine(g: CrewGroup, submit: Submit): HTMLElement {
   const next = g.labor.nextHire;
   const text = next
@@ -88,6 +95,7 @@ export function crewTab(view: ShopView, ts: CrewTabState, submit: Submit, previe
         h('h2', { title: g.station.name }, annotate(shortName(g.station.name)),
           h('span', { class: 'small muted crewsum' }, `${crewText(view, g.station)}, ${g.hours} h a week`)),
         roster(view, g, ts, submit, preview, rerender),
+        alsoRuns(view, g),
         hireLine(g, submit),
         overtimeSwitch(view, g.station, submit)))));
 }

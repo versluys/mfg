@@ -52,9 +52,29 @@ const furnace: Station = {
   costPerTurn: 150, // tuning: payment on about $25,000 financed, plus power
 };
 
+// The bandsaw (Eric, Dec 18: "billet is cut from bar on the bandsaw. We should have a bandsaw station
+// that upgrades to an EDM in the future"; issues #74 and #76). It cuts printed parts off the plate,
+// which used to be a bench step, and cuts bar into blanks for billet work. It has no people of its
+// own: the bench's technicians run it, one at a time (crewFrom), so an hour at the saw is an hour not
+// at the bench. The upgrade to wire EDM (electrical discharge machining) is not built.
+const saw: Station = {
+  id: 'saw',
+  name: 'Bandsaw (horizontal)',
+  kind: 'machine',
+  process: 'saw',
+  hoursPerTurn: 40, // tuning: one person's week, the same as the bench, since they are the same people's hours
+  setupHours: 0.25, // tuning: vise, stop and blade speed change between part families
+  batchSize: 1, // tuning: one cut at a time
+  needsOperator: true, // tuning: a manual saw; someone feeds it and takes the cut piece
+  peoplePerShift: 1, // tuning: one saw, one person at it
+  crewFrom: 'bench', // tuning: the Lead's reading of Eric, Dec 18 (design 4): the bench's technicians run it
+  purchasePrice: 3_000, // tuning: a second used bandsaw
+  costPerTurn: 15, // tuning: blades and coolant, moved here from the bench's consumables
+};
+
 const bench: Station = {
   id: 'bench',
-  name: 'Technician bench: depowder, bandsaw, support removal, hand finish',
+  name: 'Technician bench: depowder, support removal, hand finish',
   kind: 'bench',
   process: 'bench',
   hoursPerTurn: 40, // tuning: one technician, one shift
@@ -63,7 +83,7 @@ const bench: Station = {
   needsOperator: true, // tuning: per-station labor, the technician is this station's capacity
   peoplePerShift: 2, // tuning: set by Eric, Dec 18 (issue #54): two people can work the bench at once
   purchasePrice: 2_000, // tuning: a second bench, hand tools and extraction; needs a second technician to run
-  costPerTurn: 50, // tuning: consumables (blades, abrasives, gloves)
+  costPerTurn: 35, // tuning: consumables (abrasives, gloves); the blades are on the saw's line now
 };
 
 const mill: Station = {
@@ -98,8 +118,9 @@ const inspection: Station = {
 
 /**
  * Route order for every Option A part. Stress relief happens with parts still on the plate so they do
- * not spring when cut free, which is why it sits between depowder and the saw. Depowder, saw and support
- * removal all run at the bench, so they compete for the one technician's 40 hours.
+ * not spring when cut free, which is why it sits between depowder and the saw. Depowder and support
+ * removal run at the bench and the cut at the bandsaw. The same technician does all three, so they
+ * still compete for that person's 40 hours.
  */
 const ROUTE_ORDER = [
   'print',
@@ -162,7 +183,7 @@ function buildFamily(f: FamilyNumbers): PartFamily {
     },
     {
       label: 'saw off plate',
-      process: 'bench',
+      process: 'saw',
       hoursPerPart: f.sawHoursPerPart,
       baseDefectRate: 0, // tuning: no defects assigned to the saw
       onDefect: 'scrap',
@@ -279,6 +300,46 @@ const nozzleNumbers: FamilyNumbers = {
 
 const familyNumbers = [manifoldNumbers, bracketNumbers, nozzleNumbers];
 
+// ---------- Billet work (Eric, Dec 18; issues #74 and #76) ----------
+
+// "What about bringing in work that isn't print/HT/machine/inspect but is billet machine inspect?"
+// A part cut from bar on the bandsaw, milled and inspected. It never touches the printer or the
+// furnace, so it loads the saw, the mill and inspection. It has no build plate and releases by part
+// count. Every number here is invented and is Eric's to correct from his own experience.
+const portBlock: PartFamily = {
+  id: 'portblock',
+  name: 'Port block (316L bar, milled from billet)',
+  material: '316L',
+  materialCostPerPart: 14, // tuning: a sawn length of 316L bar; bar costs far less per kilogram than powder
+  route: [
+    {
+      label: 'cut blank from bar',
+      process: 'saw',
+      hoursPerPart: 0.1, // tuning: six minutes a cut with handling
+      baseDefectRate: 0.01, // tuning: a blank cut short or out of square
+      onDefect: 'scrap',
+      required: true,
+    },
+    {
+      label: 'machining',
+      process: 'machining',
+      hoursPerPart: 1.5, // tuning: two setups on a 3-axis mill, all faces and the ports; the manifold's ports alone are 2 h
+      baseDefectRate: 0.03, // tuning: between the nozzle and the manifold
+      onDefect: 'scrap',
+      required: true,
+    },
+    {
+      label: 'inspection',
+      process: 'inspection',
+      hoursPerPart: 0.3, // tuning: flat faces and bores gauge quickly
+      baseDefectRate: 0, // tuning: inspection creates no defects
+      onDefect: 'scrap',
+      required: false,
+      catchRate: 0.9, // tuning: milled faces and bores are easier to check than printed passages
+    },
+  ],
+};
+
 // ---------- Customers ----------
 
 // Generic descriptions, not company names (design section 8).
@@ -287,6 +348,8 @@ const customers: CustomerRecord[] = [
   { id: 'hydraulic', name: 'Vellmar Hydraulics', business: 'Hydraulic equipment builder', deliveryScore: 0.8 }, // tuning: design 7 new shop score
   { id: 'industrial', name: 'Quillon Equipment Works', business: 'Industrial equipment maker', deliveryScore: 0.8 }, // tuning: design 7 new shop score
   { id: 'process', name: 'Sedgerow Process Systems', business: 'Process equipment maker', deliveryScore: 0.8 }, // tuning: design 7 new shop score
+  // The billet client (Eric, Dec 18; issue #76). It has no job in the opening book: its first request comes in week 2.
+  { id: 'fluidpower', name: 'Corvane Fluid Power', business: 'Valve and fitting maker', deliveryScore: 0.8 }, // tuning: design 7 new shop score
 ];
 
 // Cadences are tighter than the options doc table (12 every 4, 24 every 3, 10 every 6). At the doc's
@@ -332,6 +395,21 @@ const customerProfiles: CustomerProfile[] = [
     maxPricePerPart: 520, // tuning
     priceSensitivity: 0.5, // tuning
     escapeCostsNextOrder: true, // tuning: one reported escape costs the next order
+  },
+  {
+    // Billet work. About 45 mill hours an order on a mill with 40 a week that the printed parts
+    // already use, so taking it is a choice about the mill: overtime, a second shift, or a second mill.
+    customer: 'fluidpower',
+    family: 'portblock',
+    firstOfferTurn: 1, // tuning: the week after the game starts
+    everyTurns: 2, // tuning
+    quantity: 30, // tuning
+    quantityRange: [20, 40], // tuning: no plate, so any whole number in the range
+    needAfterDays: 21, // tuning: 3 weeks; machined parts are expected sooner than printed ones
+    openTurns: 2, // tuning: design 7 request open time
+    maxPricePerPart: 170, // tuning: about 1.5 mill hours and a bar blank, with room over cost
+    priceSensitivity: 0.5, // tuning
+    escapeCostsNextOrder: false, // tuning
   },
 ];
 
@@ -401,14 +479,14 @@ const openingOffers: JobOffer[] = openingBook.map((j) => ({
 /** Option A's opening position as the contract StartingShop. The sim builds a ShopState from it and a seed. */
 export const optionA: StartingShop = {
   cash: 70_000, // tuning: about 9 weeks of fixed burn; first receipt lands around week 6 or 7
-  stations: [printer, furnace, bench, mill, inspection],
+  stations: [printer, furnace, saw, bench, mill, inspection],
   crew: {
     bench: 1, // tuning: one technician
     mill: 1, // tuning: one machinist
     inspection: 1, // tuning: the owner
   },
   overheadPerTurn: 1_200, // tuning: rent, utilities, insurance
-  families: familyNumbers.map(buildFamily),
+  families: [...familyNumbers.map(buildFamily), portBlock],
   customers,
   offers: [], // the first offers come from customerProfiles at turn 0
   jobs: openingJobs, // the opening book above
